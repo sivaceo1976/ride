@@ -1,0 +1,147 @@
+import { z } from 'zod';
+
+/**
+ * Mirrored Zod schemas from backend/src/modules/ for end-to-end type safety.
+ */
+
+export enum VehicleClass {
+  BIKE = 'BIKE',
+  SEDAN = 'SEDAN',
+  SUV = 'SUV',
+}
+
+export const VehicleClassSchema = z.nativeEnum(VehicleClass);
+
+export enum RideStatus {
+  REQUESTED = 'REQUESTED',
+  SEARCHING_DRIVER = 'SEARCHING_DRIVER',
+  ASSIGNED = 'ASSIGNED',
+  ACCEPTED = 'ACCEPTED',
+  ARRIVED_AT_PICKUP = 'ARRIVED_AT_PICKUP',
+  IN_TRANSIT = 'IN_TRANSIT',
+  COMPLETED = 'COMPLETED',
+  CANCELLED = 'CANCELLED',
+}
+
+export const RideStatusSchema = z.nativeEnum(RideStatus);
+
+export const CoordinateSchema = z.object({
+  lat: z.number().min(-90.0).max(90.0),
+  lng: z.number().min(-180.0).max(180.0),
+});
+
+export type Coordinate = z.infer<typeof CoordinateSchema>;
+
+export const FareBreakdownSchema = z.object({
+  baseFare: z.number().min(0),
+  perKmRate: z.number().min(0),
+  distanceKm: z.number().min(0),
+  distanceFare: z.number().min(0),
+  perMinRate: z.number().min(0),
+  durationMin: z.number().min(0),
+  timeFare: z.number().min(0),
+  surgeMultiplier: z.number().min(1.0).max(5.0).default(1.0),
+  totalFare: z.number().min(0),
+  currency: z.string().length(3).default('USD'),
+});
+
+export type FareBreakdown = z.infer<typeof FareBreakdownSchema>;
+
+export const CreateRideRequestSchema = z.object({
+  riderId: z.string().uuid('Invalid rider UUID'),
+  pickupAddress: z.string().min(3).max(500),
+  pickupLocation: CoordinateSchema,
+  dropoffAddress: z.string().min(3).max(500),
+  dropoffLocation: CoordinateSchema,
+  vehicleClass: VehicleClassSchema.default(VehicleClass.SEDAN),
+});
+
+export type CreateRideRequestDto = z.infer<typeof CreateRideRequestSchema>;
+
+export const RideSchema = z.object({
+  id: z.string().uuid(),
+  riderId: z.string().uuid(),
+  driverId: z.string().uuid().nullable().optional(),
+  status: RideStatusSchema.default(RideStatus.REQUESTED),
+  pickupAddress: z.string(),
+  pickupLocation: CoordinateSchema,
+  dropoffAddress: z.string(),
+  dropoffLocation: CoordinateSchema,
+  fareBreakdown: FareBreakdownSchema,
+  vehicleClass: VehicleClassSchema.default(VehicleClass.SEDAN),
+  otp: z.string().length(4).optional(),
+  createdAt: z.union([z.string(), z.date()]).optional(),
+  acceptedAt: z.union([z.string(), z.date()]).nullable().optional(),
+  arrivedAt: z.union([z.string(), z.date()]).nullable().optional(),
+  startedAt: z.union([z.string(), z.date()]).nullable().optional(),
+  completedAt: z.union([z.string(), z.date()]).nullable().optional(),
+});
+
+export type Ride = z.infer<typeof RideSchema>;
+
+export const PricingEstimateSchema = z.object({
+  distanceKm: z.number(),
+  estimatedDurationMinutes: z.number(),
+  vehicleClass: VehicleClassSchema,
+  baseFare: z.number(),
+  distanceFare: z.number(),
+  timeFare: z.number(),
+  surgeMultiplier: z.number().min(1.0).max(3.5),
+  isSurgeActive: z.boolean(),
+  surgeJustification: z.string(),
+  finalFare: z.number(),
+  currency: z.string().default('USD'),
+});
+
+export type PricingEstimate = z.infer<typeof PricingEstimateSchema>;
+
+export const SafetyAlertSchema = z.object({
+  id: z.string(),
+  rideId: z.string(),
+  driverId: z.string(),
+  type: z.enum(['SAFETY_CORRIDOR_DEVIATION', 'SAFETY_UNSCHEDULED_STOP']),
+  severity: z.enum(['MEDIUM', 'HIGH', 'CRITICAL']),
+  details: z.object({
+    deviationMeters: z.number().optional(),
+    stoppedDurationSeconds: z.number().optional(),
+    currentLocation: CoordinateSchema,
+    speed: z.number(),
+  }),
+  timestamp: z.number(),
+});
+
+export type SafetyAlert = z.infer<typeof SafetyAlertSchema>;
+
+export const SupportTicketSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  rideId: z.string().optional(),
+  complaintText: z.string(),
+  status: z.enum(['RESOLVED', 'REFUNDED', 'ESCALATED', 'REJECTED']),
+  resolutionNotes: z.string(),
+  refundIssued: z.number().min(0),
+  auditLog: z.array(z.string()),
+  createdAt: z.number(),
+});
+
+export type SupportTicket = z.infer<typeof SupportTicketSchema>;
+
+export interface LiveDriverMarker {
+  driverId: string;
+  lat: number;
+  lng: number;
+  bearing: number;
+  speed: number;
+  status: 'ONLINE' | 'BUSY' | 'OFFLINE';
+  vehicleClass: VehicleClass;
+  rideId?: string;
+  lastSeen: number;
+}
+
+export interface H3SurgeCell {
+  h3Index: string;
+  surgeMultiplier: number;
+  demand: number;
+  supply: number;
+  weather: 'CLEAR' | 'RAIN' | 'SNOW' | 'STORM';
+}

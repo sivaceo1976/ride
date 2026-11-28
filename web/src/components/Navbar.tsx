@@ -1,0 +1,90 @@
+'use client';
+
+import React from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Navigation, ShieldAlert, Radio, Car } from 'lucide-react';
+import { WsConnectionStatus } from '@/lib/ws-client';
+
+interface NavbarProps {
+  wsStatus: WsConnectionStatus;
+  backendReachable?: boolean;
+}
+
+export function Navbar({ wsStatus, backendReachable = false }: NavbarProps) {
+  const pathname = usePathname();
+  const isAdmin = pathname?.startsWith('/admin');
+
+  const statusColor =
+    wsStatus === 'CONNECTED'
+      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+      : wsStatus === 'RECONNECTING' || wsStatus === 'CONNECTING'
+      ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+      : 'bg-slate-800 text-slate-400 border-slate-700';
+
+  const dotColor =
+    wsStatus === 'CONNECTED'
+      ? 'bg-emerald-400'
+      : wsStatus === 'RECONNECTING' || wsStatus === 'CONNECTING'
+      ? 'bg-amber-400 animate-pulse'
+      : 'bg-slate-500';
+
+  return (
+    <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-800 bg-slate-950 px-5">
+      <div className="flex items-center gap-6">
+        <Link href="/" className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-md shadow-indigo-600/30">
+            <Car className="h-4 w-4" />
+          </div>
+          <div className="leading-tight">
+            <span className="text-sm font-bold tracking-tight text-white">Veloce</span>
+            <span className="ml-1.5 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+              AI Mobility
+            </span>
+          </div>
+        </Link>
+
+        <nav className="flex items-center gap-1">
+          <Link
+            href="/"
+            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              !isAdmin
+                ? 'bg-slate-800 text-white'
+                : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+            }`}
+          >
+            <Navigation className="h-3.5 w-3.5" />
+            Rider Booking
+          </Link>
+          <Link
+            href="/admin"
+            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              isAdmin
+                ? 'bg-slate-800 text-white'
+                : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+            }`}
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+            Fleet Command Center
+          </Link>
+        </nav>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <div
+          className={`flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium ${statusColor}`}
+        >
+          <span className={`h-2 w-2 rounded-full ${dotColor}`} />
+          <Radio className="h-3 w-3" />
+          <span>
+            {wsStatus === 'CONNECTED'
+              ? 'WS Live'
+              : backendReachable
+              ? `WS ${wsStatus}`
+              : 'Simulation Telemetry'}
+          </span>
+        </div>
+      </div>
+    </header>
+  );
+}
