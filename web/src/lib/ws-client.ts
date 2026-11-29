@@ -1,6 +1,6 @@
 import { SafetyAlert, VehicleClass } from './schemas';
 
-const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:3000';
+const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:4000';
 
 export type WsConnectionStatus = 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'RECONNECTING';
 
@@ -10,6 +10,8 @@ export type RiderWsIncomingMessage =
       h3Cell: string;
       driverId: string;
       vehicleClass: VehicleClass;
+      status?: 'ONLINE' | 'BUSY';
+      rideId?: string;
       lat: number;
       lng: number;
       bearing: number;

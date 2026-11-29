@@ -1,5 +1,4 @@
 import { IRedisClient } from './redis.interface.js';
-import { TelemetryPacket } from '../../modules/telemetry/types.js';
 
 export interface TripTelemetryBroadcast {
   type: 'TRIP_TELEMETRY';
@@ -17,6 +16,8 @@ export interface AreaTelemetryBroadcast {
   h3Cell: string;
   driverId: string;
   vehicleClass: string;
+  status?: 'ONLINE' | 'BUSY';
+  rideId?: string;
   lat: number;
   lng: number;
   bearing: number;
@@ -24,82 +25,149 @@ export interface AreaTelemetryBroadcast {
   timestamp: number;
 }
 
+export interface RideStatusBroadcast {
+  type: 'RIDE_ACCEPTED' | 'RIDE_STATUS_UPDATE';
+  rideId: string;
+  driverId?: string;
+  status: string;
+  timestamp: number;
+}
+
 export class RedisPubSubService {
-  constructor(private redis: IRedisClient) {}
+  private subClient: any;
+  private listeners = new Map<string, Set<(message: string) => void>>();
+  private pendingSubscribes = new Map<string, Promise<void>>();
 
-  /**
-   * Publishes high-frequency trip telemetry to active trip channel (trip:<rideId>)
-   */
-  async publishTripTelemetry(rideId: string, telemetry: TripTelemetryBroadcast): Promise<number> {
-    const channel = `trip:${rideId}`;
-    return this.redis.publish(channel, JSON.stringify(telemetry));
-  }
+  constructor(private redis: IRedisClient) {
+    // Use a dedicated subscriber client if supported so publish/get/set never collide with subscribe
+    this.subClient = typeof (redis as any).duplicate === 'function' ? (redis as any).duplicate() : redis;
 
-  /**
-   * Publishes driver location update to H3 hex cell channel (drivers:nearby:<h3_cell>)
-   */
-  async publishAreaTelemetry(h3Cell: string, telemetry: AreaTelemetryBroadcast): Promise<number> {
-    const channel = `drivers:nearby:${h3Cell}`;
-    return this.redis.publish(channel, JSON.stringify(telemetry));
-  }
-
-  /**
-   * Subscribes a client/socket handler to a specific trip channel
-   */
-  async subscribeToTrip(
-    rideId: string,
-    handler: (telemetry: TripTelemetryBroadcast) => void
-  ): Promise<() => Promise<void>> {
-    const channel = `trip:${rideId}`;
-    const wrappedHandler = (ch: string, message: string) => {
-      if (ch === channel) {
-        try {
-          const parsed = JSON.parse(message);
-          handler(parsed);
-        } catch (err) {
-          console.error(`Failed to parse trip telemetry JSON: ${message}`, err);
+    if (typeof this.subClient.on === 'function') {
+      this.subClient.on('message', (channel: string, message: string) => {
+        const handlers = this.listeners.get(channel);
+        if (!handlers) return;
+        for (const fn of handlers) {
+          fn(message);
         }
-      }
-    };
+      });
+    }
+  }
 
-    await this.redis.subscribe(channel, wrappedHandler);
+  private async addChannelListener(
+    channel: string,
+    fn: (message: string) => void
+  ): Promise<() => Promise<void>> {
+    let set = this.listeners.get(channel);
+    const isFirst = !set || set.size === 0;
+
+    if (!set) {
+      set = new Set();
+      this.listeners.set(channel, set);
+    }
+    set.add(fn);
+
+    if (isFirst) {
+      let pending = this.pendingSubscribes.get(channel);
+      if (!pending) {
+        pending = Promise.resolve(
+          this.subClient.subscribe(channel, (ch: string, msg: string) => {
+            if (ch === channel) {
+              const current = this.listeners.get(channel);
+              if (current) {
+                for (const h of current) h(msg);
+              }
+            }
+          })
+        ).finally(() => {
+          this.pendingSubscribes.delete(channel);
+        });
+        this.pendingSubscribes.set(channel, pending);
+      }
+      await pending;
+    }
 
     return async () => {
-      await this.redis.unsubscribe(channel);
+      const current = this.listeners.get(channel);
+      if (!current) return;
+      current.delete(fn);
+      if (current.size === 0) {
+        this.listeners.delete(channel);
+        await this.subClient.unsubscribe(channel);
+      }
     };
   }
 
-  /**
-   * Subscribes a client/socket handler to an H3 area channel
-   */
+  async publishTripTelemetry(rideId: string, telemetry: TripTelemetryBroadcast): Promise<number> {
+    return this.redis.publish(`trip:${rideId}`, JSON.stringify(telemetry));
+  }
+
+  async publishRideStatus(rideId: string, update: RideStatusBroadcast): Promise<number> {
+    return this.redis.publish(`trip:${rideId}`, JSON.stringify(update));
+  }
+
+  async publishAreaTelemetry(h3Cell: string, telemetry: AreaTelemetryBroadcast): Promise<number> {
+    return this.redis.publish(`drivers:nearby:${h3Cell}`, JSON.stringify(telemetry));
+  }
+
+  async publishFleetTelemetry(telemetry: AreaTelemetryBroadcast): Promise<number> {
+    return this.redis.publish('drivers:fleet:all', JSON.stringify(telemetry));
+  }
+
+  async subscribeToTrip(
+    rideId: string,
+    handler: (telemetry: TripTelemetryBroadcast | RideStatusBroadcast) => void
+  ): Promise<() => Promise<void>> {
+    return this.addChannelListener(`trip:${rideId}`, (message) => {
+      try {
+        handler(JSON.parse(message));
+      } catch (err) {
+        console.error(`Failed to parse trip telemetry JSON: ${message}`, err);
+      }
+    });
+  }
+
   async subscribeToArea(
     h3Cell: string,
     handler: (telemetry: AreaTelemetryBroadcast) => void
   ): Promise<() => Promise<void>> {
-    const channel = `drivers:nearby:${h3Cell}`;
-    const wrappedHandler = (ch: string, message: string) => {
-      if (ch === channel) {
-        try {
-          const parsed = JSON.parse(message);
-          handler(parsed);
-        } catch (err) {
-          console.error(`Failed to parse area telemetry JSON: ${message}`, err);
-        }
+    return this.addChannelListener(`drivers:nearby:${h3Cell}`, (message) => {
+      try {
+        handler(JSON.parse(message));
+      } catch (err) {
+        console.error(`Failed to parse area telemetry JSON: ${message}`, err);
       }
-    };
-
-    await this.redis.subscribe(channel, wrappedHandler);
-
-    return async () => {
-      await this.redis.unsubscribe(channel);
-    };
+    });
   }
 
-  /**
-   * Publishes driver offline notification
-   */
+  async subscribeToFleet(
+    handler: (telemetry: AreaTelemetryBroadcast) => void
+  ): Promise<() => Promise<void>> {
+    return this.addChannelListener('drivers:fleet:all', (message) => {
+      try {
+        handler(JSON.parse(message));
+      } catch (err) {
+        console.error(`Failed to parse fleet telemetry JSON: ${message}`, err);
+      }
+    });
+  }
+
+  async subscribeToDriverOffers(
+    driverId: string,
+    handler: (offer: any) => void
+  ): Promise<() => Promise<void>> {
+    return this.addChannelListener(`driver:offer:${driverId}`, (message) => {
+      try {
+        handler(JSON.parse(message));
+      } catch (err) {
+        console.error(`Failed to parse driver offer JSON: ${message}`, err);
+      }
+    });
+  }
+
   async publishDriverOffline(driverId: string, vehicleClass?: string): Promise<number> {
-    const channel = 'drivers:events:offline';
-    return this.redis.publish(channel, JSON.stringify({ driverId, vehicleClass, timestamp: Date.now() }));
+    return this.redis.publish(
+      'drivers:events:offline',
+      JSON.stringify({ driverId, vehicleClass, timestamp: Date.now() })
+    );
   }
 }

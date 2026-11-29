@@ -8,10 +8,11 @@ import { FleetMap } from '@/components/map/FleetMap';
 import { SurgeAnalyticsChart } from '@/components/admin/SurgeAnalyticsChart';
 import { SafetyMonitorPanel } from '@/components/admin/SafetyMonitorPanel';
 import { SupportTriageConsole } from '@/components/admin/SupportTriageConsole';
+import { AdminRideRecord, LiveRidesPanel } from '@/components/admin/LiveRidesPanel';
 import { apiClient } from '@/lib/api-client';
 import { SafetyAlert } from '@/lib/schemas';
 import { RideWebSocketClient, RiderWsIncomingMessage } from '@/lib/ws-client';
-import { useAdminStore } from '@/store/useAdminStore';
+import { MARANDAHALLI_CENTER, useAdminStore } from '@/store/useAdminStore';
 
 export default function AdminCommandCenterPage() {
   const {
@@ -24,11 +25,13 @@ export default function AdminCommandCenterPage() {
     metricsHistory,
     setWsStatus,
     upsertDriverTelemetry,
+    seedFleetDrivers,
     tickSimulation,
     addSafetyAlert,
   } = useAdminStore();
 
   const [backendReachable, setBackendReachable] = useState(false);
+  const [selectedRide, setSelectedRide] = useState<AdminRideRecord | null>(null);
 
   useQuery({
     queryKey: ['admin-health'],
@@ -45,7 +48,42 @@ export default function AdminCommandCenterPage() {
     refetchInterval: 15_000,
   });
 
-  // Subscribe to live fleet telemetry via WebSocket
+  // Fetch all active & idle drivers across the Marandahalli-Palacode-Dharmapuri corridor
+  useQuery({
+    queryKey: ['admin-nearby-drivers', MARANDAHALLI_CENTER.lat, MARANDAHALLI_CENTER.lng],
+    queryFn: async () => {
+      try {
+        const res = await apiClient.getNearbyDrivers({
+          lat: MARANDAHALLI_CENTER.lat,
+          lng: MARANDAHALLI_CENTER.lng,
+          radiusKm: 50,
+          includeBusy: true,
+        });
+        if (res.drivers.length > 0) {
+          seedFleetDrivers(res.drivers);
+        }
+        return res;
+      } catch {
+        return null;
+      }
+    },
+    refetchInterval: 5_000,
+  });
+
+  // Fetch active and recent rides from backend for real-time dispatch monitoring
+  const { data: ridesFeed } = useQuery({
+    queryKey: ['admin-rides-feed'],
+    queryFn: async () => {
+      try {
+        return await apiClient.getRides(30);
+      } catch {
+        return null;
+      }
+    },
+    refetchInterval: 2_500,
+  });
+
+  // Subscribe to live fleet telemetry via WebSocket across the 50km corridor
   useEffect(() => {
     const client = new RideWebSocketClient('rider', 'admin-ops-console', {
       onStatusChange: (status) => setWsStatus(status),
@@ -57,8 +95,9 @@ export default function AdminCommandCenterPage() {
             lng: msg.lng,
             bearing: msg.bearing,
             speed: msg.speed,
-            status: 'ONLINE',
+            status: msg.status ?? (msg.rideId ? 'BUSY' : 'ONLINE'),
             vehicleClass: msg.vehicleClass,
+            rideId: msg.rideId,
             lastSeen: msg.timestamp,
           });
         } else if (
@@ -71,7 +110,7 @@ export default function AdminCommandCenterPage() {
     });
 
     client.connect();
-    client.subscribeNearby(37.785, -122.405, 12);
+    client.subscribeNearby(MARANDAHALLI_CENTER.lat, MARANDAHALLI_CENTER.lng, 50);
 
     return () => {
       client.disconnect();
@@ -96,6 +135,11 @@ export default function AdminCommandCenterPage() {
       ? surgeList.reduce((acc, c) => acc + c.surgeMultiplier, 0) / surgeList.length
       : 1.0;
   const totalRefunded = supportTickets.reduce((acc, t) => acc + t.refundIssued, 0);
+  const rides = ridesFeed?.rides ?? [];
+  const activeSelectedRide =
+    selectedRide ? rides.find((r) => r.id === selectedRide.id) ?? selectedRide : null;
+  const highlightedDriverId =
+    inspectedAlert?.driverId || activeSelectedRide?.driverId || null;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0a0d14] text-slate-100">
@@ -138,20 +182,31 @@ export default function AdminCommandCenterPage() {
 
         {/* Main Command Grid */}
         <section className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Left 7 cols: Bird's-Eye Fleet Map + Analytics */}
+          {/* Left 7 cols: Bird's-Eye Fleet Map + Live Rides + Analytics */}
           <div className="flex flex-col gap-4 lg:col-span-7">
             <div className="relative h-[430px] overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl">
               <div className="absolute left-4 top-4 z-20 flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
                 <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                Live Fleet Bird&apos;s-Eye Map · H3 Surge Heatmap
+                Marandahalli–Dharmapuri Corridor · H3 Surge Heatmap
               </div>
               <FleetMap
-                center={{ lat: 37.785, lng: -122.405 }}
+                center={MARANDAHALLI_CENTER}
+                defaultZoom={11}
+                pickupLocation={activeSelectedRide?.pickupLocation}
+                dropoffLocation={activeSelectedRide?.dropoffLocation}
                 drivers={driversList}
                 h3SurgeCells={surgeList}
                 showH3Overlay
-                highlightedDriverId={inspectedAlert?.driverId || null}
+                highlightedDriverId={highlightedDriverId}
                 mode="admin"
+              />
+            </div>
+
+            <div className="h-[260px]">
+              <LiveRidesPanel
+                rides={rides}
+                selectedRideId={activeSelectedRide?.id ?? null}
+                onSelectRide={setSelectedRide}
               />
             </div>
 
@@ -162,10 +217,10 @@ export default function AdminCommandCenterPage() {
 
           {/* Right 5 cols: Safety Monitor & AI Support Triage */}
           <div className="flex flex-col gap-4 lg:col-span-5">
-            <div className="h-[340px]">
+            <div className="h-[465px]">
               <SafetyMonitorPanel />
             </div>
-            <div className="h-[335px]">
+            <div className="h-[470px]">
               <SupportTriageConsole />
             </div>
           </div>

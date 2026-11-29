@@ -57,10 +57,15 @@ function computeLocalFallbackEstimate(
   dropoff: { lat: number; lng: number },
   vehicleClass: VehicleClass,
   weather: 'CLEAR' | 'RAIN' | 'SNOW' | 'STORM',
-  nearbyCount: number
+  nearbyCount: number,
+  routeMetrics?: { distanceKm: number; durationMinutes: number } | null
 ): PricingEstimate {
-  const distanceKm = Math.max(0.5, haversineDistanceKm(pickup, dropoff));
-  const estDurationMins = Math.max(4, Math.round((distanceKm / 28) * 60));
+  const distanceKm = routeMetrics
+    ? Math.max(0.1, routeMetrics.distanceKm)
+    : Math.max(0.5, haversineDistanceKm(pickup, dropoff));
+  const estDurationMins = routeMetrics
+    ? Math.max(1, routeMetrics.durationMinutes)
+    : Math.max(4, Math.round((distanceKm / 28) * 60));
   const opt = VEHICLE_OPTIONS.find((v) => v.type === vehicleClass) || VEHICLE_OPTIONS[1];
 
   const weatherMult =
@@ -107,6 +112,7 @@ export function BookingPanel({ onRideCreated }: BookingPanelProps) {
     vehicleClass,
     weather,
     nearbyDrivers,
+    routeInfo,
     setPickup,
     setDropoff,
     swapLocations,
@@ -119,22 +125,54 @@ export function BookingPanel({ onRideCreated }: BookingPanelProps) {
   const nearbyCount = Object.keys(nearbyDrivers).length;
 
   const { data: estimate, isFetching: estimating } = useQuery({
-    queryKey: ['pricing-estimate', pickupLocation, dropoffLocation, vehicleClass, weather],
+    queryKey: [
+      'pricing-estimate',
+      pickupLocation,
+      dropoffLocation,
+      vehicleClass,
+      weather,
+      routeInfo?.distanceKm ?? null,
+      routeInfo?.durationMinutes ?? null,
+    ],
     queryFn: async () => {
       try {
-        return await apiClient.estimatePricing({
+        const res = await apiClient.estimatePricing({
           pickupLocation,
           dropoffLocation,
           vehicleClass,
           weather,
+          distanceKm: routeInfo?.distanceKm,
+          durationMinutes: routeInfo?.durationMinutes,
         });
+
+        // Apply OSRM road distance & duration to fare breakdown when available
+        if (routeInfo) {
+          const opt = VEHICLE_OPTIONS.find((v) => v.type === vehicleClass) || VEHICLE_OPTIONS[1];
+          const distanceKm = Math.max(0.1, routeInfo.distanceKm);
+          const durationMinutes = Math.max(1, routeInfo.durationMinutes);
+          const distanceFare = Math.round(opt.rates.perKm * distanceKm * 100) / 100;
+          const timeFare = Math.round(opt.rates.perMin * durationMinutes * 100) / 100;
+          const finalFare =
+            Math.round((res.baseFare + distanceFare + timeFare) * res.surgeMultiplier * 100) / 100;
+          return {
+            ...res,
+            distanceKm,
+            estimatedDurationMinutes: durationMinutes,
+            distanceFare,
+            timeFare,
+            finalFare,
+          };
+        }
+
+        return res;
       } catch {
         return computeLocalFallbackEstimate(
           pickupLocation,
           dropoffLocation,
           vehicleClass,
           weather,
-          nearbyCount
+          nearbyCount,
+          routeInfo
         );
       }
     },
@@ -166,7 +204,8 @@ export function BookingPanel({ onRideCreated }: BookingPanelProps) {
             dropoffLocation,
             vehicleClass,
             weather,
-            nearbyCount
+            nearbyCount,
+            routeInfo
           );
         const simRide: Ride = {
           id: crypto.randomUUID(),

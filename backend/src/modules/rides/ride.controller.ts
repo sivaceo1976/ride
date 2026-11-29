@@ -16,6 +16,18 @@ function getParamId(param: string | string[] | undefined): string {
 export function createRideRouter(rideService: RideService): Router {
   const router = Router();
 
+  // 0. GET /rides (Admin & Operations active/recent rides feed)
+  router.get('/', async (req: Request, res: Response) => {
+    try {
+      const limitParam = parseInt((req.query.limit as string) || '50', 10);
+      const limit = Number.isNaN(limitParam) ? 50 : Math.min(200, Math.max(1, limitParam));
+      const rides = await rideService.getAllRides(limit);
+      return res.status(200).json({ count: rides.length, rides });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || 'Internal server error' });
+    }
+  });
+
   // 1. POST /rides/request
   router.post('/request', async (req: Request, res: Response) => {
     try {

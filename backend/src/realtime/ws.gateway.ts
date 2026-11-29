@@ -4,7 +4,7 @@ import { RedisGeoService } from '../services/redis/geo.service.js';
 import { RedisPubSubService } from '../services/redis/pubsub.service.js';
 import { TelemetryBufferService } from '../services/telemetry/telemetry-buffer.service.js';
 import { DriverWsMessageSchema, RiderWsMessageSchema } from './ws.types.js';
-import { latLngToH3Cell } from '../utils/geo.js';
+import { calculateHaversineDistanceKm, latLngToH3Cell } from '../utils/geo.js';
 import { VehicleClass } from '../modules/vehicles/types.js';
 
 interface AuthenticatedSocket extends WebSocket {
@@ -66,9 +66,19 @@ export class RealtimeGateway {
 
   private setupConnectionHandlers(): void {
     // 1. Driver Channel Handler
-    this.driverWss.on('connection', (ws: AuthenticatedSocket) => {
+    // 1. Driver Channel Handler
+    this.driverWss.on('connection', async (ws: AuthenticatedSocket) => {
       ws.isAlive = true;
       ws.cleanupHandlers = [];
+
+      if (ws.userId && ws.userId !== 'anonymous-user') {
+        const unsubOffer = await this.pubSubService.subscribeToDriverOffers(ws.userId, (offer) => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify(offer));
+          }
+        });
+        ws.cleanupHandlers.push(unsubOffer);
+      }
 
       ws.on('pong', () => {
         ws.isAlive = true;
@@ -92,15 +102,22 @@ export class RealtimeGateway {
           }
 
           if (message.type === 'DUTY_STATUS') {
-            await this.geoService.setDriverDutyStatus(message.driverId, message.status);
+            await this.geoService.setDriverDutyStatus(
+              message.driverId,
+              message.status,
+              message.vehicleClass as VehicleClass
+            );
             ws.send(JSON.stringify({ type: 'DUTY_STATUS_ACK', status: message.status }));
             return;
           }
 
           if (message.type === 'TELEMETRY') {
-            // Retrieve vehicle class from metadata if available, default to SEDAN
+            // Prefer explicit telemetry vehicleClass, otherwise stored metadata, otherwise SEDAN
             const meta = await this.geoService.getDriverMetadata(message.driverId);
-            const vehicleClass = meta?.vehicleClass || VehicleClass.SEDAN;
+            const vehicleClass =
+              (message.vehicleClass as VehicleClass | undefined) ||
+              meta?.vehicleClass ||
+              VehicleClass.SEDAN;
 
             // 1. Ingest into Redis spatial index & hash with 15s TTL
             await this.geoService.updateDriverLocation(
@@ -124,19 +141,23 @@ export class RealtimeGateway {
             });
 
             // 3. Publish to distributed Redis Pub/Sub
-            // A. Area broadcast by H3 hex cell
+            // A. Area broadcast by H3 hex cell + global fleet stream
             const h3Cell = latLngToH3Cell(message.lat, message.lng, 8);
-            await this.pubSubService.publishAreaTelemetry(h3Cell, {
-              type: 'AREA_TELEMETRY',
+            const areaPayload = {
+              type: 'AREA_TELEMETRY' as const,
               h3Cell,
               driverId: message.driverId,
               vehicleClass,
+              status: (message.rideId ? 'BUSY' : 'ONLINE') as 'ONLINE' | 'BUSY',
+              ...(message.rideId ? { rideId: message.rideId } : {}),
               lat: message.lat,
               lng: message.lng,
               bearing: message.bearing,
               speed: message.speed,
               timestamp: message.timestamp,
-            });
+            };
+            await this.pubSubService.publishAreaTelemetry(h3Cell, areaPayload);
+            await this.pubSubService.publishFleetTelemetry(areaPayload);
 
             // B. If assigned to a ride, stream to active trip channel
             if (message.rideId) {
@@ -195,24 +216,30 @@ export class RealtimeGateway {
           }
 
           if (message.type === 'SUBSCRIBE_NEARBY') {
+            const includeBusy = !message.vehicleClass && message.radiusKm >= 15;
             // Immediately return current snapshot of nearby drivers
             const nearby = await this.geoService.getNearbyDrivers(
               message.lat,
               message.lng,
               message.radiusKm,
-              message.vehicleClass
+              message.vehicleClass,
+              includeBusy
             );
 
             ws.send(JSON.stringify({ type: 'NEARBY_DRIVERS', drivers: nearby }));
 
-            // Subscribe to local H3 cell telemetry stream
-            const h3Cell = latLngToH3Cell(message.lat, message.lng, 8);
-            const unsub = await this.pubSubService.subscribeToArea(h3Cell, (areaTelemetry) => {
-              if (ws.readyState === WebSocket.OPEN) {
-                // Check if telemetry matches requested vehicle class (if specified)
-                if (!message.vehicleClass || areaTelemetry.vehicleClass === message.vehicleClass) {
-                  ws.send(JSON.stringify(areaTelemetry));
-                }
+            // Subscribe to live fleet stream filtered by requested radius & vehicle class
+            const unsub = await this.pubSubService.subscribeToFleet((areaTelemetry) => {
+              if (ws.readyState !== WebSocket.OPEN) return;
+              if (message.vehicleClass && areaTelemetry.vehicleClass !== message.vehicleClass) {
+                return;
+              }
+              const distKm = calculateHaversineDistanceKm(
+                { lat: message.lat, lng: message.lng },
+                { lat: areaTelemetry.lat, lng: areaTelemetry.lng }
+              );
+              if (distKm <= message.radiusKm) {
+                ws.send(JSON.stringify(areaTelemetry));
               }
             });
 

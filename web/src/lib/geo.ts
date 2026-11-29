@@ -40,3 +40,60 @@ export function getH3HexBoundary(h3Index: string): Coordinate[] {
 export function getH3KRing(h3Index: string, k = 1): string[] {
   return gridDisk(h3Index, k);
 }
+
+export interface OsrmRouteResult {
+  coordinates: Coordinate[];
+  distanceKm: number;
+  durationMinutes: number;
+}
+
+interface OsrmApiResponse {
+  code?: string;
+  routes?: Array<{
+    distance: number;
+    duration: number;
+    geometry?: {
+      type?: string;
+      coordinates?: Array<[number, number]>;
+    };
+  }>;
+}
+
+/**
+ * Fetches real road driving geometry, distance (km), and duration (min) from OSRM.
+ */
+export async function fetchOsrmRoute(
+  pickup: Coordinate,
+  dropoff: Coordinate,
+  signal?: AbortSignal
+): Promise<OsrmRouteResult | null> {
+  if (
+    Math.abs(pickup.lat - dropoff.lat) < 1e-6 &&
+    Math.abs(pickup.lng - dropoff.lng) < 1e-6
+  ) {
+    return null;
+  }
+
+  const url = `https://router.project-osrm.org/route/v1/driving/${pickup.lng},${pickup.lat};${dropoff.lng},${dropoff.lat}?overview=full&geometries=geojson`;
+  const res = await fetch(url, { signal });
+  if (!res.ok) {
+    throw new Error(`OSRM routing failed with status ${res.status}`);
+  }
+
+  const data = (await res.json()) as OsrmApiResponse;
+  const route = data.routes?.[0];
+  const rawCoords = route?.geometry?.coordinates;
+  if (data.code !== 'Ok' || !route || !rawCoords || rawCoords.length < 2) {
+    return null;
+  }
+
+  const coordinates: Coordinate[] = rawCoords.map(([lng, lat]) => ({ lat, lng }));
+  const distanceKm = Math.round((route.distance / 1000) * 100) / 100;
+  const durationMinutes = Math.max(1, Math.round(route.duration / 60));
+
+  return {
+    coordinates,
+    distanceKm,
+    durationMinutes,
+  };
+}

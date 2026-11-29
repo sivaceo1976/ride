@@ -1,12 +1,17 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertOctagon, Eye, MapPin, Navigation, ShieldAlert, Timer, X } from 'lucide-react';
 import { SafetyAlert } from '@/lib/schemas';
 import { useAdminStore } from '@/store/useAdminStore';
 
 export function SafetyMonitorPanel() {
   const { safetyAlerts, inspectedAlert, setInspectedAlert } = useAdminStore();
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   return (
     <div className="flex h-full flex-col rounded-2xl border border-slate-800 bg-slate-950/80 p-4">
@@ -73,7 +78,7 @@ export function SafetyMonitorPanel() {
 
               <div className="mt-2.5 flex items-center justify-between">
                 <span className="text-[10px] text-slate-500">
-                  {new Date(alert.timestamp).toLocaleTimeString()}
+                  {isMounted ? new Date(alert.timestamp).toLocaleTimeString() : '--:--:--'}
                 </span>
                 <button
                   type="button"

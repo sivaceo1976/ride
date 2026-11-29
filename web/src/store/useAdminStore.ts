@@ -9,6 +9,13 @@ import {
 import { getH3Cell, getH3KRing } from '@/lib/geo';
 import { WsConnectionStatus } from '@/lib/ws-client';
 
+export const MARANDAHALLI_CENTER = {
+  lat: 12.3712,
+  lng: 78.0067,
+} as const;
+
+const STATIC_BASE_TIME_MS = Date.parse('2026-11-28T15:55:00.000Z');
+
 export interface TelemetryMetricPoint {
   time: string;
   activeDrivers: number;
@@ -27,15 +34,20 @@ interface AdminStoreState {
 
   setWsStatus: (status: WsConnectionStatus) => void;
   upsertDriverTelemetry: (driver: LiveDriverMarker) => void;
+  seedFleetDrivers: (drivers: LiveDriverMarker[]) => void;
   tickSimulation: () => void;
   addSafetyAlert: (alert: SafetyAlert) => void;
   setInspectedAlert: (alert: SafetyAlert | null) => void;
   addSupportTicket: (ticket: SupportTicket) => void;
-  resolveEscalatedTicket: (ticketId: string, action: 'APPROVE_REFUND' | 'DISMISS', refundAmount?: number) => void;
+  resolveEscalatedTicket: (
+    ticketId: string,
+    action: 'APPROVE_REFUND' | 'DISMISS',
+    refundAmount?: number
+  ) => void;
 }
 
 function buildInitialH3Cells(): Record<string, H3SurgeCell> {
-  const centerCell = getH3Cell(37.785, -122.405, 8);
+  const centerCell = getH3Cell(MARANDAHALLI_CENTER.lat, MARANDAHALLI_CENTER.lng, 8);
   const ring1 = getH3KRing(centerCell, 2);
   const cells: Record<string, H3SurgeCell> = {};
 
@@ -61,66 +73,66 @@ function buildInitialH3Cells(): Record<string, H3SurgeCell> {
 const INITIAL_FLEET: Record<string, LiveDriverMarker> = {
   'b0000000-0000-4000-8000-000000000001': {
     driverId: 'b0000000-0000-4000-8000-000000000001',
-    lat: 37.7918,
-    lng: -122.3982,
+    lat: 12.3748,
+    lng: 78.0094,
     bearing: 45,
     speed: 32,
     status: 'ONLINE',
     vehicleClass: VehicleClass.SEDAN,
-    lastSeen: Date.now(),
+    lastSeen: STATIC_BASE_TIME_MS,
   },
   'b0000000-0000-4000-8000-000000000002': {
     driverId: 'b0000000-0000-4000-8000-000000000002',
-    lat: 37.7852,
-    lng: -122.4041,
+    lat: 12.3704,
+    lng: 78.0048,
     bearing: 130,
     speed: 24,
     status: 'BUSY',
     vehicleClass: VehicleClass.SUV,
     rideId: 'c0000000-0000-4000-8000-000000000101',
-    lastSeen: Date.now(),
+    lastSeen: STATIC_BASE_TIME_MS,
   },
   'b0000000-0000-4000-8000-000000000003': {
     driverId: 'b0000000-0000-4000-8000-000000000003',
-    lat: 37.7895,
-    lng: -122.391,
+    lat: 12.3765,
+    lng: 78.0121,
     bearing: 310,
     speed: 21,
     status: 'ONLINE',
     vehicleClass: VehicleClass.BIKE,
-    lastSeen: Date.now(),
+    lastSeen: STATIC_BASE_TIME_MS,
   },
   'b0000000-0000-4000-8000-000000000004': {
     driverId: 'b0000000-0000-4000-8000-000000000004',
-    lat: 37.7771,
-    lng: -122.4165,
+    lat: 12.3662,
+    lng: 77.9992,
     bearing: 85,
     speed: 41,
     status: 'BUSY',
     vehicleClass: VehicleClass.SEDAN,
     rideId: 'c0000000-0000-4000-8000-000000000102',
-    lastSeen: Date.now(),
+    lastSeen: STATIC_BASE_TIME_MS,
   },
   'b0000000-0000-4000-8000-000000000005': {
     driverId: 'b0000000-0000-4000-8000-000000000005',
-    lat: 37.7722,
-    lng: -122.3924,
+    lat: 12.3638,
+    lng: 78.0116,
     bearing: 215,
     speed: 0.8,
     status: 'BUSY',
     vehicleClass: VehicleClass.SUV,
     rideId: 'c0000000-0000-4000-8000-000000000103',
-    lastSeen: Date.now(),
+    lastSeen: STATIC_BASE_TIME_MS,
   },
   'b0000000-0000-4000-8000-000000000006': {
     driverId: 'b0000000-0000-4000-8000-000000000006',
-    lat: 37.8012,
-    lng: -122.4112,
+    lat: 12.3802,
+    lng: 78.0018,
     bearing: 175,
     speed: 29,
     status: 'ONLINE',
     vehicleClass: VehicleClass.SEDAN,
-    lastSeen: Date.now(),
+    lastSeen: STATIC_BASE_TIME_MS,
   },
 };
 
@@ -133,10 +145,10 @@ const INITIAL_ALERTS: SafetyAlert[] = [
     severity: 'HIGH',
     details: {
       deviationMeters: 742,
-      currentLocation: { lat: 37.7771, lng: -122.4165 },
+      currentLocation: { lat: 12.3662, lng: 77.9992 },
       speed: 41,
     },
-    timestamp: Date.now() - 45000,
+    timestamp: Date.parse('2026-11-28T15:54:15.000Z'),
   },
   {
     id: 'alert-stop-102',
@@ -146,10 +158,10 @@ const INITIAL_ALERTS: SafetyAlert[] = [
     severity: 'CRITICAL',
     details: {
       stoppedDurationSeconds: 342,
-      currentLocation: { lat: 37.7722, lng: -122.3924 },
+      currentLocation: { lat: 12.3638, lng: 78.0116 },
       speed: 0.8,
     },
-    timestamp: Date.now() - 18000,
+    timestamp: Date.parse('2026-11-28T15:54:42.000Z'),
   },
 ];
 
@@ -158,7 +170,7 @@ const INITIAL_TICKETS: SupportTicket[] = [
     id: 'ticket-auto-01',
     userId: 'a0000000-0000-4000-8000-000000000001',
     rideId: 'c0000000-0000-4000-8000-000000000102',
-    complaintText: 'Driver took an unexpected detour off Market St and overcharged me.',
+    complaintText: 'Driver took an unexpected detour off Main Road and overcharged me.',
     status: 'REFUNDED',
     resolutionNotes:
       'Verified 742m route corridor deviation via telemetry audit. Automated 50% fare refund ($14.20) credited to wallet.',
@@ -168,14 +180,14 @@ const INITIAL_TICKETS: SupportTicket[] = [
       'Called tool lookupTelemetryAudit -> Found SAFETY_CORRIDOR_DEVIATION (742m)',
       'Called tool issueRefund($14.20) [Within $50.00 AI ceiling]',
     ],
-    createdAt: Date.now() - 120000,
+    createdAt: Date.parse('2026-11-28T15:53:00.000Z'),
   },
   {
     id: 'ticket-esc-02',
     userId: 'a0000000-0000-4000-8000-000000000009',
     rideId: 'c0000000-0000-4000-8000-000000000103',
     complaintText:
-      'Vehicle has been stopped on 4th St for 6 minutes, I feel unsafe and want a full $68.50 refund.',
+      'Vehicle has been stopped near Palacode Highway for 6 minutes, I feel unsafe and want a full $68.50 refund.',
     status: 'ESCALATED',
     resolutionNotes:
       'Escalated to Tier-2 Human Operations: Requested refund ($68.50) exceeds $50.00 automated ceiling + CRITICAL unscheduled stop detected.',
@@ -185,7 +197,7 @@ const INITIAL_TICKETS: SupportTicket[] = [
       'Called tool lookupTelemetryAudit -> Found SAFETY_UNSCHEDULED_STOP (342s)',
       'Policy guardrail triggered: Amount > $50.00 ceiling. Called escalateToHuman().',
     ],
-    createdAt: Date.now() - 15000,
+    createdAt: Date.parse('2026-11-28T15:54:45.000Z'),
   },
 ];
 
@@ -216,9 +228,23 @@ export const useAdminStore = create<AdminStoreState>((set) => ({
       },
     })),
 
+  seedFleetDrivers: (drivers) =>
+    set(() => {
+      const next: Record<string, LiveDriverMarker> = {};
+      for (const d of drivers) {
+        next[d.driverId] = d;
+      }
+      return { fleetDrivers: next };
+    }),
+
   tickSimulation: () =>
     set((state) => {
       const updatedDrivers: Record<string, LiveDriverMarker> = {};
+      const minLat = 12.345;
+      const maxLat = 12.398;
+      const minLng = 77.98;
+      const maxLng = 78.035;
+
       for (const [id, d] of Object.entries(state.fleetDrivers)) {
         // Skip stationary stopped alert vehicle
         if (id.endsWith('000005')) {
@@ -227,10 +253,10 @@ export const useAdminStore = create<AdminStoreState>((set) => ({
         }
         const rad = (d.bearing * Math.PI) / 180;
         const step = 0.00025;
-        const newLat = Math.max(37.755, Math.min(37.81, d.lat + Math.cos(rad) * step));
-        const newLng = Math.max(-122.435, Math.min(-122.382, d.lng + Math.sin(rad) * step));
+        const newLat = Math.max(minLat, Math.min(maxLat, d.lat + Math.cos(rad) * step));
+        const newLng = Math.max(minLng, Math.min(maxLng, d.lng + Math.sin(rad) * step));
         const bounceBearing =
-          newLat === 37.755 || newLat === 37.81 || newLng === -122.435 || newLng === -122.382
+          newLat === minLat || newLat === maxLat || newLng === minLng || newLng === maxLng
             ? (d.bearing + 145) % 360
             : (d.bearing + (Math.random() - 0.5) * 14 + 360) % 360;
 

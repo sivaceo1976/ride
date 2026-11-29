@@ -5,6 +5,7 @@ import { InMemoryRedisClient } from './in-memory-redis.js';
 export class RealRedisClient implements IRedisClient {
   private client: Redis;
   private subClient?: Redis;
+  private subConnectPromise?: Promise<void>;
   private subscriptionHandlers = new Map<string, Set<(channel: string, message: string) => void>>();
 
   constructor(connectionUrl?: string) {
@@ -124,14 +125,19 @@ export class RealRedisClient implements IRedisClient {
     handler: (channel: string, message: string) => void
   ): Promise<void> {
     if (!this.subClient) {
-      this.subClient = this.client.duplicate();
-      await this.subClient.connect();
-      this.subClient.on('message', (ch, msg) => {
+      const sub = this.client.duplicate();
+      this.subClient = sub;
+      sub.on('message', (ch, msg) => {
         const handlers = this.subscriptionHandlers.get(ch);
         if (handlers) {
           for (const h of handlers) h(ch, msg);
         }
       });
+      this.subConnectPromise = sub.connect();
+    }
+
+    if (this.subConnectPromise) {
+      await this.subConnectPromise;
     }
 
     let handlers = this.subscriptionHandlers.get(channel);

@@ -11,6 +11,7 @@ export const DriverTelemetryMessageSchema = z.object({
   speed: z.number().min(0.0).default(0.0),
   timestamp: z.number().int().positive(),
   rideId: z.string().uuid().optional(),
+  vehicleClass: VehicleClassSchema.optional(),
 });
 
 export const DriverDutyMessageSchema = z.object({

@@ -7,7 +7,9 @@ import { FleetMap } from '@/components/map/FleetMap';
 import { BookingPanel } from '@/components/rider/BookingPanel';
 import { LiveTripTracker } from '@/components/rider/LiveTripTracker';
 import { apiClient } from '@/lib/api-client';
-import { Ride, RideStatus, SafetyAlert } from '@/lib/schemas';
+import { fetchOsrmRoute } from '@/lib/geo';
+import { reverseGeocodeNominatim } from '@/lib/places';
+import { Coordinate, Ride, RideStatus, SafetyAlert } from '@/lib/schemas';
 import { RideWebSocketClient, RiderWsIncomingMessage } from '@/lib/ws-client';
 import { useRiderStore } from '@/store/useRiderStore';
 
@@ -21,6 +23,9 @@ export default function RiderBookingPage() {
     nearbyDrivers,
     activeRide,
     assignedDriverLocation,
+    setPickup,
+    setDropoff,
+    setRouteInfo,
     setWsStatus,
     upsertNearbyDriver,
     seedNearbyDrivers,
@@ -30,7 +35,75 @@ export default function RiderBookingPage() {
   } = useRiderStore();
 
   const [backendReachable, setBackendReachable] = useState(false);
+  const [pinMode, setPinMode] = useState<'pickup' | 'dropoff'>('pickup');
+  const [isReverseGeocoding, setIsReverseGeocoding] = useState(false);
   const wsClientRef = useRef<RideWebSocketClient | null>(null);
+  const reverseGeoAbortRef = useRef<AbortController | null>(null);
+
+  // Fetch live OSRM road route geometry, distance & duration whenever pickup/dropoff change
+  const { data: osrmRoute } = useQuery({
+    queryKey: [
+      'osrm-route',
+      pickupLocation.lat,
+      pickupLocation.lng,
+      dropoffLocation.lat,
+      dropoffLocation.lng,
+    ],
+    queryFn: async ({ signal }) => {
+      try {
+        return await fetchOsrmRoute(pickupLocation, dropoffLocation, signal);
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 60_000,
+    retry: 1,
+  });
+
+  useEffect(() => {
+    setRouteInfo(osrmRoute ?? null);
+  }, [osrmRoute, setRouteInfo]);
+
+  useEffect(() => {
+    return () => {
+      reverseGeoAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleMapClick = async (coord: Coordinate) => {
+    if (activeRide) return;
+
+    reverseGeoAbortRef.current?.abort();
+    const controller = new AbortController();
+    reverseGeoAbortRef.current = controller;
+
+    const targetMode = pinMode;
+    const fallbackLabel = `${coord.lat.toFixed(5)}, ${coord.lng.toFixed(5)}`;
+
+    if (targetMode === 'pickup') {
+      setPickup(fallbackLabel, coord);
+      setPinMode('dropoff');
+    } else {
+      setDropoff(fallbackLabel, coord);
+    }
+
+    setIsReverseGeocoding(true);
+    try {
+      const address = await reverseGeocodeNominatim(coord, controller.signal);
+      if (controller.signal.aborted) return;
+      if (targetMode === 'pickup') {
+        setPickup(address, coord);
+      } else {
+        setDropoff(address, coord);
+      }
+    } catch {
+      // Keep coordinate label fallback if reverse geocoding fails or is aborted
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsReverseGeocoding(false);
+      }
+    }
+  };
 
   // Check backend health
   useQuery({
@@ -164,10 +237,15 @@ export default function RiderBookingPage() {
             }}
             pickupLocation={pickupLocation}
             dropoffLocation={dropoffLocation}
+            routeCoordinates={osrmRoute?.coordinates}
             drivers={driverList}
             assignedDriver={assignedDriverLocation}
             showH3Overlay={false}
             mode="rider"
+            onMapClick={!activeRide ? handleMapClick : undefined}
+            pinMode={pinMode}
+            onPinModeChange={setPinMode}
+            isReverseGeocoding={isReverseGeocoding}
           />
         </section>
       </main>

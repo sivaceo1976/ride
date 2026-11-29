@@ -92,7 +92,8 @@ export class RedisGeoService {
     lat: number,
     lng: number,
     radiusKm: number,
-    vehicleClass?: VehicleClass
+    vehicleClass?: VehicleClass,
+    includeBusy = false
   ): Promise<HydratedDriverCandidate[]> {
     const searchKey = vehicleClass ? this.getClassSpatialKey(vehicleClass) : this.getActiveSpatialKey();
 
@@ -115,8 +116,8 @@ export class RedisGeoService {
         continue;
       }
 
-      // Check status: ignore busy or offline drivers
-      if (meta.status === 'OFFLINE' || meta.status === 'BUSY') {
+      // Check status: ignore offline drivers (and busy drivers unless includeBusy is true)
+      if (meta.status === 'OFFLINE' || (!includeBusy && meta.status === 'BUSY')) {
         continue;
       }
 
@@ -163,7 +164,11 @@ export class RedisGeoService {
    * Sets driver duty status:
    * When switching to OFFLINE, removes driver from all spatial sets and clears active metadata.
    */
-  async setDriverDutyStatus(driverId: string, status: 'ONLINE' | 'OFFLINE'): Promise<void> {
+  async setDriverDutyStatus(
+    driverId: string,
+    status: 'ONLINE' | 'OFFLINE',
+    vehicleClass?: VehicleClass
+  ): Promise<void> {
     const metaKey = this.getDriverMetaKey(driverId);
     const existingMeta = await this.redis.hgetall(metaKey);
 
@@ -186,8 +191,22 @@ export class RedisGeoService {
       await this.redis.del(metaKey);
     } else {
       if (existingMeta && Object.keys(existingMeta).length > 0) {
-        await this.redis.hset(metaKey, { status: 'ONLINE' });
+        const resolvedClass =
+          vehicleClass || (existingMeta.vehicleClass as VehicleClass) || VehicleClass.SEDAN;
+        await this.redis.hset(metaKey, {
+          status: 'ONLINE',
+          rideId: '',
+          vehicleClass: resolvedClass,
+          lastSeen: Date.now(),
+        });
         await this.redis.expire(metaKey, DRIVER_HEARTBEAT_TTL_SECONDS);
+
+        const lat = parseFloat(existingMeta.lat);
+        const lng = parseFloat(existingMeta.lng);
+        if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+          await this.redis.geoadd(this.getClassSpatialKey(resolvedClass), lng, lat, driverId);
+          await this.redis.geoadd(this.getActiveSpatialKey(), lng, lat, driverId);
+        }
       }
     }
   }

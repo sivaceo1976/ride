@@ -11,6 +11,12 @@ import {
 import { BAY_AREA_PLACES } from '@/lib/places';
 import { WsConnectionStatus } from '@/lib/ws-client';
 
+interface RouteInfoState {
+  coordinates: Coordinate[];
+  distanceKm: number;
+  durationMinutes: number;
+}
+
 interface RiderStoreState {
   riderId: string;
   pickupAddress: string;
@@ -23,6 +29,7 @@ interface RiderStoreState {
   wsStatus: WsConnectionStatus;
   nearbyDrivers: Record<string, LiveDriverMarker>;
   fareEstimate: PricingEstimate | null;
+  routeInfo: RouteInfoState | null;
 
   activeRide: Ride | null;
   assignedDriverLocation: (Coordinate & { bearing: number; speed: number }) | null;
@@ -35,6 +42,7 @@ interface RiderStoreState {
   setWeather: (weather: 'CLEAR' | 'RAIN' | 'SNOW' | 'STORM') => void;
   setWsStatus: (status: WsConnectionStatus) => void;
   setFareEstimate: (estimate: PricingEstimate | null) => void;
+  setRouteInfo: (routeInfo: RouteInfoState | null) => void;
 
   upsertNearbyDriver: (driver: LiveDriverMarker) => void;
   seedNearbyDrivers: (drivers: LiveDriverMarker[]) => void;
@@ -52,6 +60,7 @@ interface RiderStoreState {
 }
 
 const DEFAULT_RIDER_ID = 'a0000000-0000-4000-8000-000000000001';
+const STATIC_INITIAL_LAST_SEEN = Date.parse('2026-11-28T15:55:00.000Z');
 
 const initialNearbyDrivers: Record<string, LiveDriverMarker> = {
   'b0000000-0000-4000-8000-000000000001': {
@@ -62,7 +71,7 @@ const initialNearbyDrivers: Record<string, LiveDriverMarker> = {
     speed: 28,
     status: 'ONLINE',
     vehicleClass: VehicleClass.SEDAN,
-    lastSeen: Date.now(),
+    lastSeen: STATIC_INITIAL_LAST_SEEN,
   },
   'b0000000-0000-4000-8000-000000000002': {
     driverId: 'b0000000-0000-4000-8000-000000000002',
@@ -72,7 +81,7 @@ const initialNearbyDrivers: Record<string, LiveDriverMarker> = {
     speed: 22,
     status: 'ONLINE',
     vehicleClass: VehicleClass.SUV,
-    lastSeen: Date.now(),
+    lastSeen: STATIC_INITIAL_LAST_SEEN,
   },
   'b0000000-0000-4000-8000-000000000003': {
     driverId: 'b0000000-0000-4000-8000-000000000003',
@@ -82,7 +91,7 @@ const initialNearbyDrivers: Record<string, LiveDriverMarker> = {
     speed: 19,
     status: 'ONLINE',
     vehicleClass: VehicleClass.BIKE,
-    lastSeen: Date.now(),
+    lastSeen: STATIC_INITIAL_LAST_SEEN,
   },
 };
 
@@ -98,6 +107,7 @@ export const useRiderStore = create<RiderStoreState>((set) => ({
   wsStatus: 'DISCONNECTED',
   nearbyDrivers: initialNearbyDrivers,
   fareEstimate: null,
+  routeInfo: null,
 
   activeRide: null,
   assignedDriverLocation: null,
@@ -116,6 +126,7 @@ export const useRiderStore = create<RiderStoreState>((set) => ({
   setWeather: (weather) => set({ weather }),
   setWsStatus: (wsStatus) => set({ wsStatus }),
   setFareEstimate: (fareEstimate) => set({ fareEstimate }),
+  setRouteInfo: (routeInfo) => set({ routeInfo }),
 
   upsertNearbyDriver: (driver) =>
     set((state) => ({

@@ -42,9 +42,17 @@ export function createApp() {
   const telemetryBuffer = new TelemetryBufferService();
   const lockManager = new DistributedLockManager(redis);
   const dispatchEngine = new DispatchEngine(redis, geoService, lockManager, pubSubService);
-  const rideService = new RideService(lockManager, geoService, pubSubService, dispatchEngine);
   const pricingService = new PricingService(redis);
   const surgeAgent = new DynamicSurgeAgent(pricingService);
+  const rideService = new RideService(
+    lockManager,
+    geoService,
+    pubSubService,
+    dispatchEngine,
+    undefined,
+    pricingService,
+    surgeAgent
+  );
   const safetyAgent = new RouteSafetyAgent(pubSubService);
   const supportAgent = new CustomerSupportAgent(rideService, safetyAgent);
 
@@ -137,12 +145,19 @@ export function createApp() {
       const lng = parseFloat(req.query.lng as string);
       const radiusKm = parseFloat((req.query.radiusKm as string) || '3');
       const vehicleClass = req.query.vehicleClass as VehicleClass | undefined;
+      const includeBusy = req.query.includeBusy === 'true';
 
       if (isNaN(lat) || isNaN(lng)) {
         return res.status(400).json({ error: 'lat and lng must be valid numbers' });
       }
 
-      const drivers = await geoService.getNearbyDrivers(lat, lng, radiusKm, vehicleClass);
+      const drivers = await geoService.getNearbyDrivers(
+        lat,
+        lng,
+        radiusKm,
+        vehicleClass,
+        includeBusy
+      );
       return res.status(200).json({
         count: drivers.length,
         drivers,
@@ -247,7 +262,8 @@ export async function bootstrapServer(port = process.env.PORT ? parseInt(process
 }
 
 // Auto-run if executed directly
-if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, '/')}`) {
+// Auto-run unless imported inside Vitest test suite
+if (process.env.NODE_ENV !== 'test') {
   bootstrapServer().catch((err) => {
     console.error('[Fatal] Server failed to start:', err);
     process.exit(1);

@@ -58,6 +58,7 @@ export const RideSchema = z.object({
   dropoffAddress: z.string(),
   dropoffLocation: CoordinateSchema,
   fareBreakdown: FareBreakdownSchema,
+  vehicleClass: z.enum(['BIKE', 'SEDAN', 'SUV']).optional(),
   otp: z.string().regex(/^\d{4}$/, 'OTP must be exactly 4 numeric digits'),
   surgeMultiplier: z.number().min(1.0).max(5.0).default(1.0),
   estimatedDistanceKm: z.number().min(0),

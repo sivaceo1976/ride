@@ -11,7 +11,7 @@ import {
   VehicleClass,
 } from './schemas';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
 export class ApiError extends Error {
   constructor(
@@ -55,6 +55,8 @@ export const apiClient = {
     dropoffLocation: Coordinate;
     vehicleClass: VehicleClass;
     weather?: 'CLEAR' | 'RAIN' | 'SNOW' | 'STORM';
+    distanceKm?: number;
+    durationMinutes?: number;
   }): Promise<PricingEstimate> {
     const raw = await requestJson<unknown>('/api/v1/pricing/estimate', {
       method: 'POST',
@@ -65,6 +67,10 @@ export const apiClient = {
         destLng: params.dropoffLocation.lng,
         vehicleClass: params.vehicleClass,
         weather: params.weather || 'CLEAR',
+        ...(params.distanceKm !== undefined ? { distanceKm: params.distanceKm } : {}),
+        ...(params.durationMinutes !== undefined
+          ? { durationMinutes: params.durationMinutes }
+          : {}),
       }),
     });
     return PricingEstimateSchema.parse(raw);
@@ -84,6 +90,18 @@ export const apiClient = {
     return RideSchema.parse(raw);
   },
 
+  async getRides(limit = 50): Promise<{
+    count: number;
+    rides: Array<
+      Ride & {
+        surgeMultiplier?: number;
+        driverLocation?: Coordinate | null;
+      }
+    >;
+  }> {
+    return requestJson(`/api/v1/rides?limit=${limit}`);
+  },
+
   async cancelRide(rideId: string, reason = 'Cancelled by rider on web'): Promise<Ride> {
     const raw = await requestJson<unknown>(`/rides/${rideId}/cancel`, {
       method: 'POST',
@@ -97,6 +115,7 @@ export const apiClient = {
     lng: number;
     radiusKm?: number;
     vehicleClass?: VehicleClass;
+    includeBusy?: boolean;
   }): Promise<{
     count: number;
     drivers: Array<{
@@ -118,6 +137,9 @@ export const apiClient = {
     });
     if (params.vehicleClass) {
       qs.set('vehicleClass', params.vehicleClass);
+    }
+    if (params.includeBusy) {
+      qs.set('includeBusy', 'true');
     }
     return requestJson(`/api/v1/drivers/nearby?${qs.toString()}`);
   },

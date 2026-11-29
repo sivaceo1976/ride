@@ -310,6 +310,29 @@ export class DispatchEngine {
     await this.releaseOfferLock(rideId, driverId);
   }
 
+  /**
+   * Cleans up any pending timers, offer keys, and driver locks for a ride
+   * (e.g. when a ride is completed or cancelled).
+   */
+  async cancelDispatch(rideId: string): Promise<void> {
+    const prefix = `${rideId}:`;
+    for (const [timerKey, timer] of this.activeTimers.entries()) {
+      if (timerKey.startsWith(prefix)) {
+        clearTimeout(timer);
+        this.activeTimers.delete(timerKey);
+      }
+    }
+
+    for (const [lockKey, lock] of this.activeDriverLocks.entries()) {
+      if (lockKey.startsWith(prefix)) {
+        await this.lockManager.release(lock).catch(() => {});
+        this.activeDriverLocks.delete(lockKey);
+      }
+    }
+
+    await this.redis.del(this.getOfferKey(rideId));
+  }
+
   async getCurrentOffer(rideId: string): Promise<string | null> {
     return this.redis.get(this.getOfferKey(rideId));
   }

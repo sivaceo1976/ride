@@ -69,6 +69,7 @@ export const RideSchema = z.object({
   dropoffLocation: CoordinateSchema,
   fareBreakdown: FareBreakdownSchema,
   vehicleClass: VehicleClassSchema.default(VehicleClass.SEDAN),
+  surgeMultiplier: z.number().optional(),
   otp: z.string().length(4).optional(),
   createdAt: z.union([z.string(), z.date()]).optional(),
   acceptedAt: z.union([z.string(), z.date()]).nullable().optional(),

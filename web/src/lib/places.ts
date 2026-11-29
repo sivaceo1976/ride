@@ -70,6 +70,44 @@ export const BAY_AREA_PLACES: PlaceSuggestion[] = [
   },
 ];
 
+export const NOMINATIM_USER_AGENT = 'RideHailingWeb/1.0 (https://github.com/ridehailing-web)';
+
+interface NominatimReverseResponse {
+  display_name?: string;
+  error?: string;
+}
+
+/**
+ * Reverse geocodes a coordinate to a human-readable address using OpenStreetMap Nominatim.
+ */
+export async function reverseGeocodeNominatim(
+  coord: Coordinate,
+  signal?: AbortSignal
+): Promise<string> {
+  const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(
+    String(coord.lat)
+  )}&lon=${encodeURIComponent(String(coord.lng))}`;
+
+  const res = await fetch(url, {
+    signal,
+    headers: {
+      'User-Agent': NOMINATIM_USER_AGENT,
+      Accept: 'application/json',
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Nominatim reverse geocoding failed (${res.status})`);
+  }
+
+  const data = (await res.json()) as NominatimReverseResponse;
+  if (data.display_name && data.display_name.trim().length > 0) {
+    return data.display_name;
+  }
+
+  return `${coord.lat.toFixed(5)}, ${coord.lng.toFixed(5)}`;
+}
+
 export function searchPlaces(query: string): PlaceSuggestion[] {
   const q = query.trim().toLowerCase();
   if (!q) return BAY_AREA_PLACES;

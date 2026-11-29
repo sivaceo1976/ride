@@ -7,13 +7,15 @@ import {
   Coordinate,
 } from './types.js';
 import { VehicleClass } from '../vehicles/types.js';
-import { calculateHaversineDistanceKm } from '../../utils/geo.js';
+import { calculateHaversineDistanceKm, latLngToH3Cell } from '../../utils/geo.js';
 import { generatePickupOtp, verifyPickupOtp } from '../../utils/otp.js';
 import { DistributedLockManager } from '../../services/locking/lock.manager.js';
 import { RedisGeoService } from '../../services/redis/geo.service.js';
 import { RedisPubSubService } from '../../services/redis/pubsub.service.js';
 import { DispatchEngine } from '../../services/dispatch/dispatch.engine.js';
 import { DbQueryRunner } from '../../database/seed.js';
+import { PricingService } from '../../services/pricing/pricing.service.js';
+import { DynamicSurgeAgent } from '../../agents/surge/surge.agent.js';
 
 export class RideConflictError extends Error {
   constructor(message: string) {
@@ -52,7 +54,9 @@ export class RideService {
     private geoService: RedisGeoService,
     private pubSubService: RedisPubSubService,
     private dispatchEngine: DispatchEngine,
-    private dbClient?: DbQueryRunner
+    private dbClient?: DbQueryRunner,
+    private pricingService?: PricingService,
+    private surgeAgent?: DynamicSurgeAgent
   ) {}
 
   /**
@@ -98,10 +102,30 @@ export class RideService {
     const distanceKm = calculateHaversineDistanceKm(dto.pickupLocation, dto.dropoffLocation);
     // Estimated duration: assuming average metro speed of 28 km/h
     const durationMin = Math.max(5.0, (distanceKm / 28) * 60);
-    const fare = this.calculateUpfrontFare(distanceKm, durationMin, dto.vehicleClass as VehicleClass);
-    const otp = generatePickupOtp();
-
     const rideId = crypto.randomUUID();
+    const vehicleClass = dto.vehicleClass as VehicleClass;
+
+    let surgeMultiplier = 1.0;
+    if (this.pricingService && this.surgeAgent) {
+      try {
+        const h3Cell = latLngToH3Cell(dto.pickupLocation.lat, dto.pickupLocation.lng, 8);
+        await this.pricingService.recordRideRequestInCell(h3Cell, rideId);
+        const demand = await this.pricingService.getCellDemand(h3Cell);
+        const nearby = await this.geoService.getNearbyDrivers(
+          dto.pickupLocation.lat,
+          dto.pickupLocation.lng,
+          3.0,
+          vehicleClass
+        );
+        const surgeRec = await this.surgeAgent.evaluateSurge(h3Cell, demand, nearby.length);
+        surgeMultiplier = surgeRec.surgeMultiplier;
+      } catch {
+        surgeMultiplier = 1.0;
+      }
+    }
+
+    const fare = this.calculateUpfrontFare(distanceKm, durationMin, vehicleClass, surgeMultiplier);
+    const otp = generatePickupOtp();
     const now = new Date();
 
     const ride: Ride = {
@@ -114,6 +138,7 @@ export class RideService {
       dropoffAddress: dto.dropoffAddress,
       dropoffLocation: dto.dropoffLocation,
       fareBreakdown: fare,
+      vehicleClass,
       otp,
       surgeMultiplier: fare.surgeMultiplier,
       estimatedDistanceKm: Math.round(distanceKm * 10) / 10,
@@ -206,7 +231,15 @@ export class RideService {
         // Clean up offer timers in dispatch engine
         await this.dispatchEngine.handleOfferAccepted(rideId, driverId);
 
-        // Broadcast to rider channel
+        // Broadcast acceptance & initial location to rider channel
+        await this.pubSubService.publishRideStatus(rideId, {
+          type: 'RIDE_ACCEPTED',
+          rideId,
+          driverId,
+          status: RideStatus.ACCEPTED,
+          timestamp: now.getTime(),
+        });
+
         await this.pubSubService.publishTripTelemetry(rideId, {
           type: 'TRIP_TELEMETRY',
           rideId,
@@ -243,7 +276,7 @@ export class RideService {
         estimatedFare: ride.fareBreakdown.totalFare,
         estimatedDistanceKm: ride.estimatedDistanceKm,
         estimatedDurationMin: ride.estimatedDurationMin,
-        vehicleClass: VehicleClass.SEDAN,
+        vehicleClass: (ride.vehicleClass as VehicleClass) || VehicleClass.SEDAN,
       },
       driverId
     );
@@ -272,6 +305,13 @@ export class RideService {
       ride.updatedAt = now;
 
       await this.saveRide(ride);
+      await this.pubSubService.publishRideStatus(rideId, {
+        type: 'RIDE_STATUS_UPDATE',
+        rideId,
+        driverId,
+        status: RideStatus.ARRIVED_AT_PICKUP,
+        timestamp: now.getTime(),
+      });
       return ride;
     });
   }
@@ -305,13 +345,20 @@ export class RideService {
       ride.updatedAt = now;
 
       await this.saveRide(ride);
+      await this.pubSubService.publishRideStatus(rideId, {
+        type: 'RIDE_STATUS_UPDATE',
+        rideId,
+        driverId,
+        status: RideStatus.IN_TRANSIT,
+        timestamp: now.getTime(),
+      });
       return ride;
     });
   }
 
   /**
    * 6. POST /rides/:id/complete:
-   * Marks trip complete, releases driver in Redis, sets completed_at timestamp.
+   * Marks trip complete, cleans up dispatch locks/offers, and resets driver in Redis to ONLINE.
    */
   async completeTrip(rideId: string, driverId: string): Promise<Ride> {
     return this.lockManager.withLock(`ride:${rideId}`, 10000, async () => {
@@ -333,6 +380,9 @@ export class RideService {
 
       await this.saveRide(ride);
 
+      // Clear any residual dispatch timers, offer keys, or driver locks
+      await this.dispatchEngine.cancelDispatch(rideId);
+
       // Release driver in Redis: set status back to ONLINE and clear rideId
       const meta = await this.geoService.getDriverMetadata(driverId);
       if (meta) {
@@ -343,9 +393,19 @@ export class RideService {
           meta.vehicleClass,
           meta.bearing,
           meta.speed,
-          undefined // Clear active rideId
+          undefined // Clear active rideId -> ONLINE
         );
+      } else {
+        await this.geoService.setDriverDutyStatus(driverId, 'ONLINE');
       }
+
+      await this.pubSubService.publishRideStatus(rideId, {
+        type: 'RIDE_STATUS_UPDATE',
+        rideId,
+        driverId,
+        status: RideStatus.COMPLETED,
+        timestamp: now.getTime(),
+      });
 
       return ride;
     });
@@ -353,7 +413,7 @@ export class RideService {
 
   /**
    * 7. POST /rides/:id/cancel:
-   * Cancels ride, validates deterministic transition, releases driver if assigned.
+   * Cancels ride, validates deterministic transition, clears offer/lock, and frees driver.
    */
   async cancelRide(
     rideId: string,
@@ -375,6 +435,9 @@ export class RideService {
 
       await this.saveRide(ride);
 
+      // Clear any active offer / driver lock for this ride
+      await this.dispatchEngine.cancelDispatch(rideId);
+
       // Release driver if assigned
       if (ride.driverId) {
         const meta = await this.geoService.getDriverMetadata(ride.driverId);
@@ -388,11 +451,43 @@ export class RideService {
             meta.speed,
             undefined
           );
+        } else {
+          await this.geoService.setDriverDutyStatus(ride.driverId, 'ONLINE');
         }
       }
 
+      await this.pubSubService.publishRideStatus(rideId, {
+        type: 'RIDE_STATUS_UPDATE',
+        rideId,
+        driverId: ride.driverId || undefined,
+        status: RideStatus.CANCELLED,
+        timestamp: now.getTime(),
+      });
+
       return ride;
     });
+  }
+
+  /**
+   * Lists active and recent rides enriched with current live driver coordinates.
+   */
+  async getAllRides(limit = 50): Promise<Array<Ride & { driverLocation?: Coordinate | null }>> {
+    const rides = Array.from(this.inMemoryRides.values())
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, limit);
+
+    return Promise.all(
+      rides.map(async (ride) => {
+        if (!ride.driverId) {
+          return { ...ride, driverLocation: null };
+        }
+        const meta = await this.geoService.getDriverMetadata(ride.driverId);
+        return {
+          ...ride,
+          driverLocation: meta ? { lat: meta.lat, lng: meta.lng } : null,
+        };
+      })
+    );
   }
 
   /**
