@@ -35,6 +35,7 @@ interface AdminStoreState {
   setWsStatus: (status: WsConnectionStatus) => void;
   upsertDriverTelemetry: (driver: LiveDriverMarker) => void;
   seedFleetDrivers: (drivers: LiveDriverMarker[]) => void;
+  upsertSurgeCell: (cell: H3SurgeCell) => void;
   tickSimulation: () => void;
   addSafetyAlert: (alert: SafetyAlert) => void;
   setInspectedAlert: (alert: SafetyAlert | null) => void;
@@ -235,6 +236,41 @@ export const useAdminStore = create<AdminStoreState>((set) => ({
         next[d.driverId] = d;
       }
       return { fleetDrivers: next };
+    }),
+
+  upsertSurgeCell: (cell) =>
+    set((state) => {
+      const nextSurgeCells = {
+        ...state.surgeCells,
+        [cell.h3Index]: cell,
+      };
+      const allCells = Object.values(nextSurgeCells);
+      const avgSurge =
+        allCells.length > 0
+          ? Math.round(
+              (allCells.reduce((acc, c) => acc + c.surgeMultiplier, 0) / allCells.length) * 100
+            ) / 100
+          : 1.0;
+
+      const d = new Date();
+      const label = `${String(d.getHours()).padStart(2, '0')}:${String(
+        d.getMinutes()
+      ).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+
+      const nextHistory = [
+        ...state.metricsHistory.slice(-11),
+        {
+          time: label,
+          activeDrivers: Math.max(cell.supply, Object.keys(state.fleetDrivers).length),
+          demandRequests: cell.demand,
+          avgSurge,
+        },
+      ];
+
+      return {
+        surgeCells: nextSurgeCells,
+        metricsHistory: nextHistory,
+      };
     }),
 
   tickSimulation: () =>

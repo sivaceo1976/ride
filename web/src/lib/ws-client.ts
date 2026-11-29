@@ -38,6 +38,15 @@ export type RiderWsIncomingMessage =
   | ({
       type: 'SAFETY_CORRIDOR_DEVIATION' | 'SAFETY_UNSCHEDULED_STOP';
     } & Omit<SafetyAlert, 'type'>)
+  | {
+      type: 'SURGE_UPDATE';
+      h3Index: string;
+      surgeMultiplier: number;
+      demand: number;
+      supply: number;
+      weather: 'CLEAR' | 'RAIN' | 'SNOW' | 'STORM';
+      timestamp: number;
+    }
   | { type: 'PONG'; timestamp: number }
   | { type: 'SUBSCRIBED_NEARBY_ACK'; h3Cell?: string }
   | { type: 'TRACKING_TRIP_ACK'; rideId: string }

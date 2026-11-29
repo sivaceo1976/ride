@@ -75,93 +75,91 @@ export class DispatchEngine {
       return { dispatched: true, candidateId: currentOffer };
     }
 
-    const radius = request.searchRadiusKm || 3.0;
+    const baseRadius = request.searchRadiusKm || 3.0;
+    const searchRadii = Array.from(
+      new Set([baseRadius, Math.max(baseRadius, 8.0), Math.max(baseRadius, 15.0)])
+    ).sort((a, b) => a - b);
 
-    // 1. Query nearby drivers within search radius
-    let nearbyDrivers = await this.geoService.getNearbyDrivers(
-      request.pickupLocation.lat,
-      request.pickupLocation.lng,
-      radius,
-      request.vehicleClass
-    );
+    // Fetch blacklisted drivers for this ride once
+    const blacklisted = await this.getBlacklistedDrivers(request.rideId);
+    const attemptedDrivers = new Set<string>();
 
-    // Expand search radius if no candidates found initially
-    if (nearbyDrivers.length === 0 && radius < 8.0) {
-      nearbyDrivers = await this.geoService.getNearbyDrivers(
+    for (const radius of searchRadii) {
+      // 1. Query nearby drivers within progressive search radius (3km -> 8km -> 15km corridor)
+      const nearbyDrivers = await this.geoService.getNearbyDrivers(
         request.pickupLocation.lat,
         request.pickupLocation.lng,
-        Math.min(radius + 3.0, 8.0),
+        radius,
         request.vehicleClass
       );
-    }
 
-    if (nearbyDrivers.length === 0) {
-      return { dispatched: false };
-    }
+      // 2. Filter candidates: drop busy, blacklisted, or previously attempted drivers
+      const eligibleCandidates: HydratedDriverCandidate[] = [];
+      for (const driver of nearbyDrivers) {
+        if (blacklisted.has(driver.driverId)) continue;
+        if (attemptedDrivers.has(driver.driverId)) continue;
+        if (driver.status !== 'ONLINE') continue;
 
-    // 2. Fetch blacklisted drivers for this ride
-    const blacklisted = await this.getBlacklistedDrivers(request.rideId);
+        eligibleCandidates.push(driver);
+      }
 
-    // 3. Filter candidates: drop busy, blacklisted, or currently locked drivers
-    const eligibleCandidates: HydratedDriverCandidate[] = [];
-    for (const driver of nearbyDrivers) {
-      if (blacklisted.has(driver.driverId)) continue;
-      if (driver.status !== 'ONLINE') continue;
-
-      eligibleCandidates.push(driver);
-    }
-
-    if (eligibleCandidates.length === 0) {
-      return { dispatched: false };
-    }
-
-    // 4. Compute multi-factor scores and rank candidates
-    const scoredCandidates = this.rankCandidates(eligibleCandidates, request.pickupLocation);
-
-    // 5. Try dispatching sequentially to top candidate
-    for (const candidate of scoredCandidates) {
-      const lockAcquired = await this.lockManager.acquireDriverLock(
-        candidate.driverId,
-        DISPATCH_OFFER_TIMEOUT_SEC * 1000
-      );
-
-      if (!lockAcquired) {
-        // Driver is currently locked (evaluating another offer or accepting)
+      if (eligibleCandidates.length === 0) {
         continue;
       }
 
-      // Record lock
-      this.activeDriverLocks.set(`${request.rideId}:${candidate.driverId}`, lockAcquired);
+      // 3. Compute multi-factor scores and rank candidates
+      const scoredCandidates = this.rankCandidates(eligibleCandidates, request.pickupLocation);
 
-      // Record offer in Redis with 15s TTL
-      const offerKey = this.getOfferKey(request.rideId);
-      await this.redis.set(offerKey, candidate.driverId, 'EX', DISPATCH_OFFER_TIMEOUT_SEC);
+      // 4. Try acquiring distributed driver lock sequentially
+      for (const candidate of scoredCandidates) {
+        attemptedDrivers.add(candidate.driverId);
+        const lockAcquired = await this.lockManager.acquireDriverLock(
+          candidate.driverId,
+          DISPATCH_OFFER_TIMEOUT_SEC * 1000
+        );
 
-      const offerPayload: RideOfferPayload = {
-        type: 'RIDE_OFFER',
-        rideId: request.rideId,
-        driverId: candidate.driverId,
-        pickupLocation: request.pickupLocation,
-        pickupAddress: request.pickupAddress,
-        dropoffLocation: request.dropoffLocation,
-        dropoffAddress: request.dropoffAddress,
-        estimatedFare: request.estimatedFare,
-        estimatedDistanceKm: request.estimatedDistanceKm,
-        estimatedDurationMin: request.estimatedDurationMin,
-        timeoutSec: DISPATCH_OFFER_TIMEOUT_SEC,
-        expiresAt: Date.now() + DISPATCH_OFFER_TIMEOUT_SEC * 1000,
-      };
+        if (!lockAcquired) {
+          // Driver is currently locked (evaluating another offer or accepting)
+          continue;
+        }
 
-      // Publish offer directly to the driver's private channel
-      await this.redis.publish(`driver:offer:${candidate.driverId}`, JSON.stringify(offerPayload));
+        // Record lock
+        this.activeDriverLocks.set(`${request.rideId}:${candidate.driverId}`, lockAcquired);
 
-      // Schedule 15-second timeout handler
-      this.scheduleOfferTimeout(request, candidate.driverId);
+        // Record offer in Redis with 15s TTL
+        const offerKey = this.getOfferKey(request.rideId);
+        await this.redis.set(offerKey, candidate.driverId, 'EX', DISPATCH_OFFER_TIMEOUT_SEC);
 
-      return { dispatched: true, candidateId: candidate.driverId };
+        const offerPayload: RideOfferPayload = {
+          type: 'RIDE_OFFER',
+          rideId: request.rideId,
+          driverId: candidate.driverId,
+          pickupLocation: request.pickupLocation,
+          pickupAddress: request.pickupAddress,
+          dropoffLocation: request.dropoffLocation,
+          dropoffAddress: request.dropoffAddress,
+          estimatedFare: request.estimatedFare,
+          estimatedDistanceKm: request.estimatedDistanceKm,
+          estimatedDurationMin: request.estimatedDurationMin,
+          timeoutSec: DISPATCH_OFFER_TIMEOUT_SEC,
+          expiresAt: Date.now() + DISPATCH_OFFER_TIMEOUT_SEC * 1000,
+        };
+
+        // Publish offer directly to the driver's private channel
+        await this.redis.publish(`driver:offer:${candidate.driverId}`, JSON.stringify(offerPayload));
+
+        // Schedule 15-second timeout handler
+        this.scheduleOfferTimeout(request, candidate.driverId);
+
+        return { dispatched: true, candidateId: candidate.driverId };
+      }
     }
 
     return { dispatched: false };
+  }
+
+  async isDriverLocked(driverId: string): Promise<boolean> {
+    return (await this.redis.get(`lock:driver:${driverId}`)) !== null;
   }
 
   /**

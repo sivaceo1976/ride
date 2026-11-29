@@ -38,29 +38,56 @@ for (const hub of CORRIDOR_HUBS) {
   }
 }
 
+const osrmRouteCache = new Map();
+const osrmInFlightRequests = new Map();
+
 /**
- * Fetches real road waypoints from OSRM between two coordinates.
- * Returns an array of { lat, lng } points along the road network.
+ * Fetches real road waypoints from OSRM between two coordinates with in-memory caching
+ * and concurrent request deduplication. Returns cloned { lat, lng } waypoints.
  */
 async function fetchOsrmWaypoints(start, end) {
-  try {
-    const url = `${OSRM_BASE_URL}/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
+  const cacheKey = `${start.lat.toFixed(3)},${start.lng.toFixed(3)}->${end.lat.toFixed(3)},${end.lng.toFixed(3)}`;
 
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeout);
+  const cached = osrmRouteCache.get(cacheKey);
+  if (cached) {
+    return cached.map((pt) => ({ ...pt }));
+  }
 
-    if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
-    const data = await res.json();
-    const coords = data.routes?.[0]?.geometry?.coordinates;
+  let pending = osrmInFlightRequests.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const url = `${OSRM_BASE_URL}/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
 
-    if (Array.isArray(coords) && coords.length > 0) {
-      // GeoJSON uses [lng, lat] — convert to { lat, lng }
-      return coords.map(([lng, lat]) => ({ lat, lng }));
-    }
-  } catch (err) {
-    console.warn(`[OSRM FALLBACK] Using straight-line route (${err.message})`);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeout);
+
+        if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
+        const data = await res.json();
+        const coords = data.routes?.[0]?.geometry?.coordinates;
+
+        if (Array.isArray(coords) && coords.length > 0) {
+          // GeoJSON uses [lng, lat] — convert to { lat, lng }
+          const waypoints = coords.map(([lng, lat]) => ({ lat, lng }));
+          osrmRouteCache.set(cacheKey, waypoints);
+          return waypoints;
+        }
+      } catch (err) {
+        console.warn(`[OSRM FALLBACK] Using straight-line route (${err.message})`);
+      }
+      return null;
+    })().finally(() => {
+      osrmInFlightRequests.delete(cacheKey);
+    });
+
+    osrmInFlightRequests.set(cacheKey, pending);
+  }
+
+  const resolved = await pending;
+  if (resolved && resolved.length > 0) {
+    return resolved.map((pt) => ({ ...pt }));
   }
   return [{ lat: end.lat, lng: end.lng }];
 }

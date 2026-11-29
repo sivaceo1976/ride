@@ -1,3 +1,4 @@
+import { latLngToCell, gridDisk } from 'h3-js';
 import { Coordinate, GeoPoint } from '../modules/rides/types.js';
 
 export const EARTH_RADIUS_METERS = 6371000;
@@ -160,21 +161,15 @@ export function minDistanceToCorridor(point: Coordinate, corridorPolyline: Coord
 }
 
 /**
- * Computes deterministic 15-character H3 hex cell index representation for a coordinate at specified resolution (default 8).
- * Mode 1 (H3 cell) at resolution 8 produces a canonical 15-hex-character string (e.g. 8828308281fffff).
+ * Computes canonical 15-character H3 hex cell index using h3-js at specified resolution (default 8).
  */
 export function latLngToH3Cell(lat: number, lng: number, resolution = 8): string {
-  const scale = Math.pow(7, resolution / 2);
-  const qLat = BigInt(Math.floor((lat + 90) * scale)) & 0xfffffffn;
-  const qLng = BigInt(Math.floor((lng + 180) * scale)) & 0xfffffffn;
-  
-  // 60-bit H3 index representation (15 hex characters):
-  // Bits 56-59: Mode 1 (0x8)
-  // Bits 52-55: Resolution (0x8)
-  // Bits 0-51: Spatial hash
-  const mode = 0x8n;
-  const res = BigInt(resolution & 0xf);
-  const spatial = (qLat ^ (qLng << 14n)) & 0x000fffffffffffn;
-  const h3Val = (mode << 56n) | (res << 52n) | spatial;
-  return h3Val.toString(16).padStart(15, '0');
+  return latLngToCell(lat, lng, resolution);
+}
+
+/**
+ * Returns the k-ring of neighboring H3 hex cells around an index.
+ */
+export function getH3KRing(h3Index: string, k = 1): string[] {
+  return gridDisk(h3Index, k);
 }

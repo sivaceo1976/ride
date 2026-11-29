@@ -229,7 +229,7 @@ export class RealtimeGateway {
             ws.send(JSON.stringify({ type: 'NEARBY_DRIVERS', drivers: nearby }));
 
             // Subscribe to live fleet stream filtered by requested radius & vehicle class
-            const unsub = await this.pubSubService.subscribeToFleet((areaTelemetry) => {
+            const unsubFleet = await this.pubSubService.subscribeToFleet((areaTelemetry) => {
               if (ws.readyState !== WebSocket.OPEN) return;
               if (message.vehicleClass && areaTelemetry.vehicleClass !== message.vehicleClass) {
                 return;
@@ -243,7 +243,14 @@ export class RealtimeGateway {
               }
             });
 
-            ws.cleanupHandlers?.push(unsub);
+            // Subscribe to live H3 surge updates
+            const unsubSurge = await this.pubSubService.subscribeToSurgeUpdates((surgeUpdate) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(surgeUpdate));
+              }
+            });
+
+            ws.cleanupHandlers?.push(unsubFleet, unsubSurge);
           }
 
           if (message.type === 'TRACK_TRIP') {

@@ -7,7 +7,7 @@ import {
   Coordinate,
 } from './types.js';
 import { VehicleClass } from '../vehicles/types.js';
-import { calculateHaversineDistanceKm, latLngToH3Cell } from '../../utils/geo.js';
+import { calculateHaversineDistanceKm, getH3KRing, latLngToH3Cell } from '../../utils/geo.js';
 import { generatePickupOtp, verifyPickupOtp } from '../../utils/otp.js';
 import { DistributedLockManager } from '../../services/locking/lock.manager.js';
 import { RedisGeoService } from '../../services/redis/geo.service.js';
@@ -110,15 +110,38 @@ export class RideService {
       try {
         const h3Cell = latLngToH3Cell(dto.pickupLocation.lat, dto.pickupLocation.lng, 8);
         await this.pricingService.recordRideRequestInCell(h3Cell, rideId);
-        const demand = await this.pricingService.getCellDemand(h3Cell);
+
+        // Aggregate recent demand across the local 1-ring neighborhood (~5 km²)
+        const neighborCells = getH3KRing(h3Cell, 1);
+        const demandCounts = await Promise.all(
+          neighborCells.map((cell: string) => this.pricingService!.getCellDemand(cell))
+        );
+        const demand = demandCounts.reduce((sum: number, count: number) => sum + count, 0);
+
+        // Count unlocked ONLINE drivers of the requested vehicleClass nearby
         const nearby = await this.geoService.getNearbyDrivers(
           dto.pickupLocation.lat,
           dto.pickupLocation.lng,
           3.0,
           vehicleClass
         );
-        const surgeRec = await this.surgeAgent.evaluateSurge(h3Cell, demand, nearby.length);
+        const lockStates = await Promise.all(
+          nearby.map((d) => this.dispatchEngine.isDriverLocked(d.driverId))
+        );
+        const availableSupply = nearby.filter((_, idx) => !lockStates[idx]).length;
+
+        const surgeRec = await this.surgeAgent.evaluateSurge(h3Cell, demand, availableSupply);
         surgeMultiplier = surgeRec.surgeMultiplier;
+
+        await this.pubSubService.publishSurgeUpdate({
+          type: 'SURGE_UPDATE',
+          h3Index: h3Cell,
+          surgeMultiplier,
+          demand,
+          supply: availableSupply,
+          weather: surgeRec.factors.weatherCondition,
+          timestamp: Date.now(),
+        });
       } catch {
         surgeMultiplier = 1.0;
       }

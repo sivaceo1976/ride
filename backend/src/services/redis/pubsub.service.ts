@@ -33,6 +33,16 @@ export interface RideStatusBroadcast {
   timestamp: number;
 }
 
+export interface SurgeUpdateBroadcast {
+  type: 'SURGE_UPDATE';
+  h3Index: string;
+  surgeMultiplier: number;
+  demand: number;
+  supply: number;
+  weather: 'CLEAR' | 'RAIN' | 'SNOW' | 'STORM';
+  timestamp: number;
+}
+
 export class RedisPubSubService {
   private subClient: any;
   private listeners = new Map<string, Set<(message: string) => void>>();
@@ -113,6 +123,10 @@ export class RedisPubSubService {
     return this.redis.publish('drivers:fleet:all', JSON.stringify(telemetry));
   }
 
+  async publishSurgeUpdate(update: SurgeUpdateBroadcast): Promise<number> {
+    return this.redis.publish('surge:updates', JSON.stringify(update));
+  }
+
   async subscribeToTrip(
     rideId: string,
     handler: (telemetry: TripTelemetryBroadcast | RideStatusBroadcast) => void
@@ -147,6 +161,18 @@ export class RedisPubSubService {
         handler(JSON.parse(message));
       } catch (err) {
         console.error(`Failed to parse fleet telemetry JSON: ${message}`, err);
+      }
+    });
+  }
+
+  async subscribeToSurgeUpdates(
+    handler: (update: SurgeUpdateBroadcast) => void
+  ): Promise<() => Promise<void>> {
+    return this.addChannelListener('surge:updates', (message) => {
+      try {
+        handler(JSON.parse(message));
+      } catch (err) {
+        console.error(`Failed to parse surge update JSON: ${message}`, err);
       }
     });
   }

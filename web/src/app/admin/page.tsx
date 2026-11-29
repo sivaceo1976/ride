@@ -26,6 +26,7 @@ export default function AdminCommandCenterPage() {
     setWsStatus,
     upsertDriverTelemetry,
     seedFleetDrivers,
+    upsertSurgeCell,
     tickSimulation,
     addSafetyAlert,
   } = useAdminStore();
@@ -100,6 +101,14 @@ export default function AdminCommandCenterPage() {
             rideId: msg.rideId,
             lastSeen: msg.timestamp,
           });
+        } else if (msg.type === 'SURGE_UPDATE') {
+          upsertSurgeCell({
+            h3Index: msg.h3Index,
+            surgeMultiplier: msg.surgeMultiplier,
+            demand: msg.demand,
+            supply: msg.supply,
+            weather: msg.weather,
+          });
         } else if (
           msg.type === 'SAFETY_CORRIDOR_DEVIATION' ||
           msg.type === 'SAFETY_UNSCHEDULED_STOP'
@@ -115,7 +124,7 @@ export default function AdminCommandCenterPage() {
     return () => {
       client.disconnect();
     };
-  }, [setWsStatus, upsertDriverTelemetry, addSafetyAlert]);
+  }, [setWsStatus, upsertDriverTelemetry, upsertSurgeCell, addSafetyAlert]);
 
   // Smooth telemetry simulation tick when WebSocket is disconnected
   useEffect(() => {
