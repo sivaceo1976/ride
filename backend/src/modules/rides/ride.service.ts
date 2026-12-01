@@ -185,6 +185,7 @@ export class RideService {
       dropoffAddress: ride.dropoffAddress,
       estimatedFare: fare.totalFare,
       estimatedDistanceKm: ride.estimatedDistanceKm,
+
       estimatedDurationMin: ride.estimatedDurationMin,
       vehicleClass: dto.vehicleClass as VehicleClass,
     });
@@ -298,6 +299,8 @@ export class RideService {
         dropoffAddress: ride.dropoffAddress,
         estimatedFare: ride.fareBreakdown.totalFare,
         estimatedDistanceKm: ride.estimatedDistanceKm,
+  
+
         estimatedDurationMin: ride.estimatedDurationMin,
         vehicleClass: (ride.vehicleClass as VehicleClass) || VehicleClass.SEDAN,
       },

@@ -6,11 +6,13 @@ import { TelemetryBufferService } from '../services/telemetry/telemetry-buffer.s
 import { DriverWsMessageSchema, RiderWsMessageSchema } from './ws.types.js';
 import { calculateHaversineDistanceKm, latLngToH3Cell } from '../utils/geo.js';
 import { VehicleClass } from '../modules/vehicles/types.js';
+import type { AuthService } from '../modules/auth/auth.service.js';
 
 interface AuthenticatedSocket extends WebSocket {
   isAlive: boolean;
   userId?: string;
   role?: 'DRIVER' | 'RIDER';
+  vehicleClass?: VehicleClass;
   cleanupHandlers?: Array<() => Promise<void> | void>;
 }
 
@@ -23,7 +25,8 @@ export class RealtimeGateway {
     private server: http.Server,
     private geoService: RedisGeoService,
     private pubSubService: RedisPubSubService,
-    private telemetryBuffer: TelemetryBufferService
+    private telemetryBuffer: TelemetryBufferService,
+    private authService?: AuthService
   ) {
     // Independent WebSocket servers attached to HTTP upgrade routing
     this.driverWss = new WebSocketServer({ noServer: true });
@@ -40,8 +43,23 @@ export class RealtimeGateway {
       const pathname = url.pathname;
 
       // Extract authentication from Authorization header or query param
-      const token = url.searchParams.get('token') || request.headers.authorization;
-      const userId = url.searchParams.get('driverId') || url.searchParams.get('riderId') || 'anonymous-user';
+      const rawTokenHeader = url.searchParams.get('token') || request.headers.authorization;
+      const rawToken = rawTokenHeader?.startsWith('Bearer ')
+        ? rawTokenHeader.slice('Bearer '.length).trim()
+        : rawTokenHeader?.trim();
+
+      let userId = url.searchParams.get('driverId') || url.searchParams.get('riderId') || 'anonymous-user';
+
+      if (rawToken && this.authService) {
+        try {
+          const payload = this.authService.verifyToken(rawToken);
+          userId = payload.sub;
+        } catch {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+      }
 
       if (pathname === '/ws/driver') {
         this.driverWss.handleUpgrade(request, socket, head, (ws) => {
@@ -72,6 +90,12 @@ export class RealtimeGateway {
       ws.cleanupHandlers = [];
 
       if (ws.userId && ws.userId !== 'anonymous-user') {
+        if (this.authService) {
+          const account = await this.authService.getUserById(ws.userId).catch(() => null);
+          if (account?.vehicleClass) {
+            ws.vehicleClass = account.vehicleClass as VehicleClass;
+          }
+        }
         const unsubOffer = await this.pubSubService.subscribeToDriverOffers(ws.userId, (offer) => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify(offer));
@@ -102,10 +126,12 @@ export class RealtimeGateway {
           }
 
           if (message.type === 'DUTY_STATUS') {
+            const effectiveDriverId =
+              ws.userId && ws.userId !== 'anonymous-user' ? ws.userId : message.driverId;
             await this.geoService.setDriverDutyStatus(
-              message.driverId,
+              effectiveDriverId,
               message.status,
-              message.vehicleClass as VehicleClass
+              (message.vehicleClass as VehicleClass | undefined) || ws.vehicleClass
             );
             ws.send(JSON.stringify({ type: 'DUTY_STATUS_ACK', status: message.status }));
             return;

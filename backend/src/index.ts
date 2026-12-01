@@ -9,6 +9,7 @@ import { DistributedLockManager } from './services/locking/lock.manager.js';
 import { DispatchEngine } from './services/dispatch/dispatch.engine.js';
 import { RideService } from './modules/rides/ride.service.js';
 import { createRideRouter } from './modules/rides/ride.controller.js';
+import { AuthService, createAuthRouter } from './modules/auth/index.js';
 import { PricingService } from './services/pricing/pricing.service.js';
 import { DynamicSurgeAgent } from './agents/surge/surge.agent.js';
 import { RouteSafetyAgent } from './agents/safety/safety.agent.js';
@@ -55,6 +56,8 @@ export function createApp() {
   );
   const safetyAgent = new RouteSafetyAgent(pubSubService);
   const supportAgent = new CustomerSupportAgent(rideService, safetyAgent);
+  const authService = new AuthService(redis);
+  void authService.seedDefaultAdmin();
 
   // Health endpoint
   app.get('/health', async (_req: Request, res: Response) => {
@@ -74,9 +77,13 @@ export function createApp() {
     }
   });
 
+  // Mount Auth REST Router
+  app.use('/auth', createAuthRouter(authService));
+  app.use('/api/v1/auth', createAuthRouter(authService));
+
   // Mount Rides REST Router
-  app.use('/rides', createRideRouter(rideService));
-  app.use('/api/v1/rides', createRideRouter(rideService));
+  app.use('/rides', createRideRouter(rideService, authService));
+  app.use('/api/v1/rides', createRideRouter(rideService, authService));
 
   // Dynamic Fare & Surge Preview
   app.post('/api/v1/pricing/estimate', async (req: Request, res: Response) => {
@@ -210,11 +217,13 @@ export function createApp() {
     surgeAgent,
     safetyAgent,
     supportAgent,
+    authService,
   };
 }
 
 export async function bootstrapServer(port = process.env.PORT ? parseInt(process.env.PORT, 10) : 4000) {
   const context = createApp();
+  await context.authService.seedDefaultAdmin();
   const server = http.createServer(context.app);
 
   // Initialize Realtime WebSocket Gateway
@@ -222,7 +231,8 @@ export async function bootstrapServer(port = process.env.PORT ? parseInt(process
     server,
     context.geoService,
     context.pubSubService,
-    context.telemetryBuffer
+    context.telemetryBuffer,
+    context.authService
   );
 
   // Initialize Heartbeat Worker

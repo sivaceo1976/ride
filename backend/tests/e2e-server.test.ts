@@ -124,12 +124,25 @@ describe('End-to-End Integrated Ride-Hailing Server', () => {
   });
 
   it('5. should execute the complete ride lifecycle: Request -> Accept -> Arrived -> Start -> Complete', async () => {
-    // Step A: Request ride
-    const reqRes = await fetch(`${baseUrl}/api/v1/rides/request`, {
+    // Step A: Register rider & request ride
+    const authRes = await fetch(`${baseUrl}/api/v1/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        riderId,
+        name: 'E2E Test Rider',
+        phone: '9842099999',
+        email: 'e2e-rider@test.com',
+        password: 'password123',
+        role: 'RIDER',
+      }),
+    });
+    expect(authRes.status).toBe(201);
+    const authBody: any = await authRes.json();
+    const reqRes = await fetch(`${baseUrl}/api/v1/rides/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authBody.token },
+      body: JSON.stringify({
+
         pickupAddress: '100 Market St, SF',
         pickupLocation: { lat: 37.7749, lng: -122.4194 },
         dropoffAddress: '500 Howard St, SF',

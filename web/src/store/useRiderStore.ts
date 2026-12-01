@@ -36,6 +36,7 @@ interface RiderStoreState {
   safetyAlerts: SafetyAlert[];
 
   setPickup: (address: string, location: Coordinate) => void;
+  setRiderId: (riderId: string) => void;
   setDropoff: (address: string, location: Coordinate) => void;
   swapLocations: () => void;
   setVehicleClass: (vehicleClass: VehicleClass) => void;
@@ -59,7 +60,7 @@ interface RiderStoreState {
   resetTrip: () => void;
 }
 
-const DEFAULT_RIDER_ID = 'a0000000-0000-4000-8000-000000000001';
+export const DEFAULT_RIDER_ID = 'a0000000-0000-4000-8000-000000000001';
 const STATIC_INITIAL_LAST_SEEN = Date.parse('2026-11-28T15:55:00.000Z');
 
 const initialNearbyDrivers: Record<string, LiveDriverMarker> = {
@@ -114,6 +115,7 @@ export const useRiderStore = create<RiderStoreState>((set) => ({
   safetyAlerts: [],
 
   setPickup: (address, location) => set({ pickupAddress: address, pickupLocation: location }),
+  setRiderId: (riderId) => set({ riderId }),
   setDropoff: (address, location) => set({ dropoffAddress: address, dropoffLocation: location }),
   swapLocations: () =>
     set((state) => ({

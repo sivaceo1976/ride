@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Loader2, ShieldAlert } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Navbar } from '@/components/Navbar';
 import { FleetMap } from '@/components/map/FleetMap';
@@ -12,9 +15,13 @@ import { reverseGeocodeNominatim } from '@/lib/places';
 import { Coordinate, Ride, RideStatus, SafetyAlert } from '@/lib/schemas';
 import { RideWebSocketClient, RiderWsIncomingMessage } from '@/lib/ws-client';
 import { useRiderStore } from '@/store/useRiderStore';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export default function RiderBookingPage() {
+  const router = useRouter();
+  const { token, user, isHydrated } = useAuthStore();
   const {
+
     riderId,
     pickupLocation,
     dropoffLocation,
@@ -26,6 +33,7 @@ export default function RiderBookingPage() {
     setPickup,
     setDropoff,
     setRouteInfo,
+
     setWsStatus,
     upsertNearbyDriver,
     seedNearbyDrivers,
@@ -39,6 +47,12 @@ export default function RiderBookingPage() {
   const [isReverseGeocoding, setIsReverseGeocoding] = useState(false);
   const wsClientRef = useRef<RideWebSocketClient | null>(null);
   const reverseGeoAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (isHydrated && (!token || !user)) {
+      router.replace('/login');
+    }
+  }, [isHydrated, token, user, router]);
 
   // Fetch live OSRM road route geometry, distance & duration whenever pickup/dropoff change
   const { data: osrmRoute } = useQuery({
@@ -144,6 +158,7 @@ export default function RiderBookingPage() {
 
   // WebSocket lifecycle for /ws/rider
   useEffect(() => {
+    if (!isHydrated || !token || !user) return;
     const client = new RideWebSocketClient('rider', riderId, {
       onStatusChange: (status) => setWsStatus(status),
       onMessage: (msg: RiderWsIncomingMessage) => {
@@ -185,8 +200,9 @@ export default function RiderBookingPage() {
       client.disconnect();
       wsClientRef.current = null;
     };
-  }, [
+  }, [isHydrated, token, user,
     riderId,
+
     setWsStatus,
     upsertNearbyDriver,
     updateRideStatus,
@@ -214,9 +230,36 @@ export default function RiderBookingPage() {
 
   const driverList = Object.values(nearbyDrivers);
 
+  if (!isHydrated || !token || !user) {
+    return (
+      <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#0a0d14] text-slate-300">
+        <Loader2 className="mb-3 h-6 w-6 animate-spin text-indigo-400" />
+        <p className="text-sm font-medium">Checking rider session...</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0a0d14]">
       <Navbar wsStatus={wsStatus} backendReachable={backendReachable} />
+
+      {user.role === 'ADMIN' && (
+        <div className="flex items-center justify-between border-b border-amber-500/30 bg-amber-500/10 px-5 py-2.5 text-xs text-amber-200">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              You are signed in as an <strong>ADMIN</strong>. Ride booking requires a{' '}
+              <strong>RIDER</strong> account.
+            </span>
+          </div>
+          <Link
+            href="/admin"
+            className="rounded-lg bg-amber-500/20 px-3 py-1 font-semibold text-amber-300 transition-colors hover:bg-amber-500/30"
+          >
+            Go to Fleet Command Center
+          </Link>
+        </div>
+      )}
 
       <main className="flex flex-1 flex-col overflow-hidden lg:flex-row">
         {/* Left Panel: Booking or Active Trip Tracker */}
@@ -224,7 +267,7 @@ export default function RiderBookingPage() {
           {activeRide ? (
             <LiveTripTracker onUntrack={handleUntrack} />
           ) : (
-            <BookingPanel onRideCreated={handleRideCreated} />
+            <BookingPanel onRideCreated={handleRideCreated} canBook={user.role === 'RIDER'} />
           )}
         </aside>
 

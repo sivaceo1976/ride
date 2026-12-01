@@ -7,17 +7,24 @@ import {
   InvalidStateTransitionError,
 } from './ride.service.js';
 import { CreateRideRequestSchema } from './types.js';
+import {
+  AuthenticatedRequest,
+  AuthService,
+  authenticateJwt,
+  optionalJwt,
+  requireRole,
+} from '../auth/index.js';
 
 function getParamId(param: string | string[] | undefined): string {
   if (Array.isArray(param)) return param[0] || '';
   return param || '';
 }
 
-export function createRideRouter(rideService: RideService): Router {
+export function createRideRouter(rideService: RideService, authService: AuthService): Router {
   const router = Router();
 
   // 0. GET /rides (Admin & Operations active/recent rides feed)
-  router.get('/', async (req: Request, res: Response) => {
+  router.get('/', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const limitParam = parseInt((req.query.limit as string) || '50', 10);
       const limit = Number.isNaN(limitParam) ? 50 : Math.min(200, Math.max(1, limitParam));
@@ -28,25 +35,37 @@ export function createRideRouter(rideService: RideService): Router {
     }
   });
 
-  // 1. POST /rides/request
-  router.post('/request', async (req: Request, res: Response) => {
-    try {
-      const parsed = CreateRideRequestSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ error: 'Validation failed', details: parsed.error.format() });
-      }
+  // 1. POST /rides/request (Rider-only, bound to authenticated user's ID)
+  router.post(
+    '/request',
+    authenticateJwt(authService),
+    requireRole('RIDER'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const authenticatedRiderId = req.user!.sub;
+        const parsed = CreateRideRequestSchema.safeParse({
+          ...req.body,
+          riderId: authenticatedRiderId,
+        });
+        if (!parsed.success) {
+          return res.status(400).json({ error: 'Validation failed', details: parsed.error.format() });
+        }
 
-      const ride = await rideService.requestRide(parsed.data);
-      return res.status(201).json(ride);
-    } catch (err: any) {
-      return res.status(500).json({ error: err.message || 'Internal server error' });
+        const ride = await rideService.requestRide({
+          ...parsed.data,
+          riderId: authenticatedRiderId,
+        });
+        return res.status(201).json(ride);
+      } catch (err: any) {
+        return res.status(500).json({ error: err.message || 'Internal server error' });
+      }
     }
-  });
+  );
 
   // 2. POST /rides/:id/accept
-  router.post('/:id/accept', async (req: Request, res: Response) => {
+  router.post('/:id/accept', async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { driverId } = req.body;
+      const driverId = (req.user?.role === 'DRIVER' ? req.user.sub : undefined) || req.body?.driverId;
       if (!driverId || typeof driverId !== 'string') {
         return res.status(400).json({ error: 'driverId is required' });
       }
@@ -65,9 +84,9 @@ export function createRideRouter(rideService: RideService): Router {
   });
 
   // 3. POST /rides/:id/reject
-  router.post('/:id/reject', async (req: Request, res: Response) => {
+  router.post('/:id/reject', optionalJwt(authService), async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { driverId } = req.body;
+      const driverId = (req.user?.role === 'DRIVER' ? req.user.sub : undefined) || req.body?.driverId;
       if (!driverId || typeof driverId !== 'string') {
         return res.status(400).json({ error: 'driverId is required' });
       }
@@ -83,9 +102,9 @@ export function createRideRouter(rideService: RideService): Router {
   });
 
   // 4. POST /rides/:id/arrived
-  router.post('/:id/arrived', async (req: Request, res: Response) => {
+  router.post('/:id/arrived', async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { driverId } = req.body;
+      const driverId = (req.user?.role === 'DRIVER' ? req.user.sub : undefined) || req.body?.driverId;
       if (!driverId) {
         return res.status(400).json({ error: 'driverId is required' });
       }
@@ -104,7 +123,7 @@ export function createRideRouter(rideService: RideService): Router {
   });
 
   // 5. POST /rides/:id/start
-  router.post('/:id/start', async (req: Request, res: Response) => {
+  router.post('/:id/start', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { driverId, otp } = req.body;
       if (!driverId || !otp) {
@@ -128,9 +147,9 @@ export function createRideRouter(rideService: RideService): Router {
   });
 
   // 6. POST /rides/:id/complete
-  router.post('/:id/complete', async (req: Request, res: Response) => {
+  router.post('/:id/complete', async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { driverId } = req.body;
+      const driverId = (req.user?.role === 'DRIVER' ? req.user.sub : undefined) || req.body?.driverId;
       if (!driverId) {
         return res.status(400).json({ error: 'driverId is required' });
       }
@@ -149,7 +168,7 @@ export function createRideRouter(rideService: RideService): Router {
   });
 
   // 7. POST /rides/:id/cancel
-  router.post('/:id/cancel', async (req: Request, res: Response) => {
+  router.post('/:id/cancel', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { cancelledBy, reason } = req.body;
       const validActor = cancelledBy === 'DRIVER' ? 'DRIVER' : 'RIDER';
@@ -168,7 +187,7 @@ export function createRideRouter(rideService: RideService): Router {
   });
 
   // 8. GET /rides/:id
-  router.get('/:id', async (req: Request, res: Response) => {
+  router.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const ride = await rideService.getRideById(getParamId(req.params.id));
       if (!ride) {

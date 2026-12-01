@@ -9,9 +9,25 @@ import {
   SupportTicket,
   SupportTicketSchema,
   VehicleClass,
+  AuthResponse,
+  AuthResponseSchema,
+  AuthUser,
+  AuthUserSchema,
+  LoginDto,
+  RegisterRiderDto,
 } from './schemas';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+export const AUTH_TOKEN_STORAGE_KEY = 'veloce_auth_token';
+
+function getStoredAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export class ApiError extends Error {
   constructor(
@@ -30,6 +46,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(getStoredAuthToken() ? { Authorization: `Bearer ${getStoredAuthToken()}` } : {}),
       ...(init?.headers || {}),
     },
   });
@@ -154,5 +171,31 @@ export const apiClient = {
       body: JSON.stringify(params),
     });
     return SupportTicketSchema.parse(raw);
+  },
+
+  async registerRider(payload: RegisterRiderDto): Promise<AuthResponse> {
+    const raw = await requestJson<unknown>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        role: 'RIDER',
+      }),
+    });
+    return AuthResponseSchema.parse(raw);
+  },
+
+  async login(payload: LoginDto): Promise<AuthResponse> {
+    const raw = await requestJson<unknown>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return AuthResponseSchema.parse(raw);
+  },
+
+  async getMe(token?: string): Promise<{ user: AuthUser }> {
+    const raw = await requestJson<{ user: unknown }>('/api/v1/auth/me', {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    return { user: AuthUserSchema.parse(raw.user) };
   },
 };

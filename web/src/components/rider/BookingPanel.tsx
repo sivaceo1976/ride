@@ -100,9 +100,10 @@ function computeLocalFallbackEstimate(
 
 interface BookingPanelProps {
   onRideCreated: (ride: Ride) => void;
+  canBook?: boolean;
 }
 
-export function BookingPanel({ onRideCreated }: BookingPanelProps) {
+export function BookingPanel({ onRideCreated, canBook = true }: BookingPanelProps) {
   const {
     riderId,
     pickupAddress,
@@ -423,7 +424,7 @@ export function BookingPanel({ onRideCreated }: BookingPanelProps) {
       <div className="mt-5 border-t border-slate-800 pt-4">
         <button
           type="button"
-          disabled={requestMutation.isPending || estimating}
+          disabled={!canBook || requestMutation.isPending || estimating}
           onClick={() => requestMutation.mutate()}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-indigo-600/25 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
         >
@@ -431,6 +432,11 @@ export function BookingPanel({ onRideCreated }: BookingPanelProps) {
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
               Dispatching via Redlock...
+            </>
+          ) : !canBook ? (
+            <>
+              <ShieldCheck className="h-4 w-4" />
+              Rider Account Required to Book
             </>
           ) : (
             <>

@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Car, Flame, ShieldAlert, DollarSign, Users } from 'lucide-react';
+import Link from 'next/link';
+import { Car, Flame, ShieldAlert, DollarSign, Users, Lock } from 'lucide-react';
 import { Navbar } from '@/components/Navbar';
 import { FleetMap } from '@/components/map/FleetMap';
 import { SurgeAnalyticsChart } from '@/components/admin/SurgeAnalyticsChart';
@@ -13,6 +14,7 @@ import { apiClient } from '@/lib/api-client';
 import { SafetyAlert } from '@/lib/schemas';
 import { RideWebSocketClient, RiderWsIncomingMessage } from '@/lib/ws-client';
 import { MARANDAHALLI_CENTER, useAdminStore } from '@/store/useAdminStore';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export default function AdminCommandCenterPage() {
   const {
@@ -31,6 +33,8 @@ export default function AdminCommandCenterPage() {
     addSafetyAlert,
   } = useAdminStore();
 
+  const { user, isHydrated, logout } = useAuthStore();
+  const isAuthorizedAdmin = user?.role === 'ADMIN';
   const [backendReachable, setBackendReachable] = useState(false);
   const [selectedRide, setSelectedRide] = useState<AdminRideRecord | null>(null);
 
@@ -86,6 +90,7 @@ export default function AdminCommandCenterPage() {
 
   // Subscribe to live fleet telemetry via WebSocket across the 50km corridor
   useEffect(() => {
+    if (!isAuthorizedAdmin) return;
     const client = new RideWebSocketClient('rider', 'admin-ops-console', {
       onStatusChange: (status) => setWsStatus(status),
       onMessage: (msg: RiderWsIncomingMessage) => {
@@ -124,7 +129,7 @@ export default function AdminCommandCenterPage() {
     return () => {
       client.disconnect();
     };
-  }, [setWsStatus, upsertDriverTelemetry, upsertSurgeCell, addSafetyAlert]);
+  }, [isAuthorizedAdmin, setWsStatus, upsertDriverTelemetry, upsertSurgeCell, addSafetyAlert]);
 
   // Smooth telemetry simulation tick when WebSocket is disconnected
   useEffect(() => {
@@ -147,8 +152,66 @@ export default function AdminCommandCenterPage() {
   const rides = ridesFeed?.rides ?? [];
   const activeSelectedRide =
     selectedRide ? rides.find((r) => r.id === selectedRide.id) ?? selectedRide : null;
-  const highlightedDriverId =
-    inspectedAlert?.driverId || activeSelectedRide?.driverId || null;
+
+
+  const highlightedDriverId = inspectedAlert?.driverId || activeSelectedRide?.driverId || null;
+
+  if (!isHydrated) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#0a0d14] text-slate-100">
+        <Navbar wsStatus={wsStatus} backendReachable={backendReachable} />
+        <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
+          Verifying administrator session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthorizedAdmin) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#0a0d14] text-slate-100">
+        <Navbar wsStatus={wsStatus} backendReachable={backendReachable} />
+        <main className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-7 text-center shadow-2xl">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+              <Lock className="h-6 w-6" />
+            </div>
+            <h1 className="text-lg font-bold text-white">Administrator Access Required</h1>
+            <p className="mt-2 text-sm text-slate-400">
+              {user
+                ? `You are currently signed in as ${user.email} (${user.role}). The Fleet Command Center is restricted to ADMIN accounts.`
+                : 'Sign in with an ADMIN account to access the Fleet Command Center.'}
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5">
+              {user ? (
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500"
+                >
+                  Sign Out & Switch to Admin
+                </button>
+              ) : (
+                <Link
+                  href="/login?redirect=/admin"
+                  className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500"
+                >
+                  Sign In as Admin
+                </Link>
+              )}
+              <Link
+                href="/"
+                className="w-full rounded-lg border border-slate-700 bg-slate-800/60 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+              >
+                Return to Rider Booking
+              </Link>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0a0d14] text-slate-100">

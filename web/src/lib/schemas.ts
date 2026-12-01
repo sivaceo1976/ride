@@ -146,3 +146,43 @@ export interface H3SurgeCell {
   supply: number;
   weather: 'CLEAR' | 'RAIN' | 'SNOW' | 'STORM';
 }
+
+
+export const AuthRoleSchema = z.enum(['RIDER', 'DRIVER', 'ADMIN']);
+export type AuthRole = z.infer<typeof AuthRoleSchema>;
+
+export const AuthUserSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  phone: z.string(),
+  email: z.string().email(),
+  role: AuthRoleSchema,
+  vehicleClass: z.enum(['BIKE', 'SEDAN', 'SUV']).optional(),
+  vehicleNumber: z.string().optional(),
+  createdAt: z.number(),
+});
+
+export type AuthUser = z.infer<typeof AuthUserSchema>;
+
+export const AuthResponseSchema = z.object({
+  token: z.string(),
+  user: AuthUserSchema,
+});
+
+export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+
+export const RegisterRiderSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
+  phone: z.string().trim().min(7, 'Phone number must be at least 7 digits').max(20),
+  email: z.string().trim().email('Please enter a valid email address'),
+  password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+});
+
+export type RegisterRiderDto = z.infer<typeof RegisterRiderSchema>;
+
+export const LoginSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address'),
+  password: z.string().min(1, 'Password is required'),
+});
+
+export type LoginDto = z.infer<typeof LoginSchema>;

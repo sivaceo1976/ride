@@ -382,7 +382,51 @@ function startVirtualDriver(driver, startDelayMs) {
   }, startDelayMs);
 }
 
+async function getBurstRiderToken() {
+  const email = process.env.BURST_RIDER_EMAIL || 'surge-burst-rider@veloce.ai';
+  const password = process.env.BURST_RIDER_PASSWORD || 'burst-rider-123';
+
+  const loginRes = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+
+  if (loginRes.ok) {
+    const data = await loginRes.json();
+    return data.token;
+  }
+
+  const registerRes = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Surge Burst Test Rider',
+      phone: '+15559990000',
+      email,
+      password,
+      role: 'RIDER',
+    }),
+  });
+
+  if (!registerRes.ok) {
+    const errBody = await registerRes.text().catch(() => '');
+    throw new Error(`Failed to authenticate burst rider (${registerRes.status}): ${errBody}`);
+  }
+
+  const regData = await registerRes.json();
+  return regData.token;
+}
+
 async function triggerSurgeBurst() {
+  console.log('\n[SURGE BURST] Authenticating test rider...');
+  let token;
+  try {
+    token = await getBurstRiderToken();
+  } catch (err) {
+    console.error('[SURGE BURST] Auth failed:', err.message);
+    return;
+  }
   console.log('\n[SURGE BURST] Firing 10 concurrent ride requests in Marandahalli...');
   const endpoints = [`${API_BASE_URL}/api/v1/rides/request`, `${API_BASE_URL}/rides/request`];
 
@@ -403,13 +447,19 @@ async function triggerSurgeBurst() {
     try {
       let res = await fetch(endpoints[0], {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(payload),
       });
       if (res.status === 404) {
         res = await fetch(endpoints[1], {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
           body: JSON.stringify(payload),
         });
       }

@@ -25,6 +25,7 @@ export interface RideOfferPayload {
   estimatedDistanceKm: number;
   estimatedDurationMin: number;
   timeoutSec: number;
+  surgeMultiplier?: number;
   expiresAt: number;
 }
 
@@ -38,6 +39,7 @@ export interface DispatchRequest {
   estimatedDistanceKm: number;
   estimatedDurationMin: number;
   vehicleClass: VehicleClass;
+  surgeMultiplier?: number;
   searchRadiusKm?: number;
 }
 
@@ -142,6 +144,7 @@ export class DispatchEngine {
           estimatedDistanceKm: request.estimatedDistanceKm,
           estimatedDurationMin: request.estimatedDurationMin,
           timeoutSec: DISPATCH_OFFER_TIMEOUT_SEC,
+          surgeMultiplier: request.surgeMultiplier ?? 1.0,
           expiresAt: Date.now() + DISPATCH_OFFER_TIMEOUT_SEC * 1000,
         };
 
