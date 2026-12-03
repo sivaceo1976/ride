@@ -1,0 +1,107 @@
+name: Build Android APKs
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-apks:
+    name: Build Driver & Rider APKs
+    runs-on: ubuntu-latest
+    env:
+      CI: true
+      npm_config_legacy_peer_deps: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build driver-mobile and rider-mobile APKs
+        run: |
+          set -euo pipefail
+
+          build_apk() {
+            local app_dir="$1"
+            local default_pkg="$2"
+            local out_apk="$3"
+
+            echo "::group::Building ${app_dir} -> ${out_apk}"
+            cd "${{ github.workspace }}/${app_dir}"
+
+            cat << 'EOF' > .env
+          EXPO_PUBLIC_API_URL=https://ride-oqmo.onrender.com
+          EXPO_PUBLIC_WS_URL=wss://ride-oqmo.onrender.com
+          EOF
+
+            npm install --legacy-peer-deps
+
+            # Ensure android.package exists so expo prebuild never prompts in non-interactive CI
+            node -e '
+              const fs = require("fs");
+              const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
+              cfg.expo = cfg.expo || {};
+              cfg.expo.android = cfg.expo.android || {};
+              if (!cfg.expo.android.package) {
+                cfg.expo.android.package = process.argv[1];
+                fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
+              }
+            ' "${default_pkg}"
+
+            npx expo prebuild --platform android --clean --no-install
+
+            # Ensure release builds fall back to debug.keystore if no production keystore is configured
+            if [ ! -f android/app/debug.keystore ]; then
+              keytool -genkeypair -v -storetype PKCS12 \
+                -keystore android/app/debug.keystore \
+                -alias androiddebugkey \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass android -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let gradle = fs.readFileSync(p, "utf8");
+              const releaseBlock = gradle.match(/release\s*\{[\s\S]*?\n\s*\}/);
+              if (releaseBlock && !/signingConfig\s+/.test(releaseBlock[0])) {
+                gradle = gradle.replace(/release\s*\{/, "release {\n            signingConfig signingConfigs.debug");
+                fs.writeFileSync(p, gradle);
+              }
+            '
+
+            cd android
+            chmod +x gradlew
+            ./gradlew assembleRelease --no-daemon
+
+            cp app/build/outputs/apk/release/app-release.apk "${{ github.workspace }}/${out_apk}"
+            ls -lh "${{ github.workspace }}/${out_apk}"
+
+            # Reclaim runner disk space before building the next app
+            cd "${{ github.workspace }}/${app_dir}"
+            rm -rf android node_modules
+            echo "::endgroup::"
+          }
+
+          build_apk "driver-mobile" "com.anonymous.drivermobile" "driver-app.apk"
+          build_apk "rider-mobile" "com.anonymous.ridermobile" "rider-app.apk"
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ride-android-apks
+          path: |
+            driver-app.apk
+            rider-app.apk
+          if-no-files-found: error
+          retention-days: 14
