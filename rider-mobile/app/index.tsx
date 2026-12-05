@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import MapView, { Marker } from 'react-native-maps';
+import MapView, { Marker, UrlTile } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
@@ -212,6 +212,7 @@ export default function RiderHomeScreen() {
       <View style={styles.mapContainer}>
         <MapView
           style={styles.map}
+          mapType="none"
           initialRegion={MARANDAHALLI_CENTER}
           region={{
             latitude: pickup.location.lat,
@@ -220,6 +221,11 @@ export default function RiderHomeScreen() {
             longitudeDelta: 0.06,
           }}
         >
+          <UrlTile
+            urlTemplate="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            maximumZ={19}
+            flipY={false}
+          />
           <Marker
             coordinate={{ latitude: pickup.location.lat, longitude: pickup.location.lng }}
             title="Pickup"

@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import MapView, { Marker } from 'react-native-maps';
+import MapView, { Marker, UrlTile } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
@@ -264,6 +264,7 @@ export default function DriverConsoleScreen() {
       <View style={styles.mapContainer}>
         <MapView
           style={styles.map}
+          mapType="none"
           region={{
             latitude: driverCoord.lat,
             longitude: driverCoord.lng,
@@ -271,6 +272,11 @@ export default function DriverConsoleScreen() {
             longitudeDelta: 0.04,
           }}
         >
+          <UrlTile
+            urlTemplate="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            maximumZ={19}
+            flipY={false}
+          />
           <Marker
             coordinate={{ latitude: driverCoord.lat, longitude: driverCoord.lng }}
             title="You"

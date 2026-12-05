@@ -26,7 +26,13 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.anonymous.ridermobile",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyDummyKeyForOpenStreetMapTiles123456"
+        }
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"
