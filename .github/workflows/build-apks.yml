@@ -59,6 +59,15 @@ jobs:
 
             npx expo prebuild --platform android --clean --no-install
 
+            # Keep RoomDatabase/Entity & WorkManager classes from R8 stripping/obfuscation
+            echo "" >> android/app/proguard-rules.pro
+            cat << 'EOF' >> android/app/proguard-rules.pro
+          -keep class * extends androidx.room.RoomDatabase { *; }
+          -keep @androidx.room.Entity class *
+          -dontwarn androidx.room.paging.**
+          -keep class androidx.work.** { *; }
+          EOF
+
             # Ensure release builds fall back to debug.keystore if no production keystore is configured
             if [ ! -f android/app/debug.keystore ]; then
               keytool -genkeypair -v -storetype PKCS12 \
@@ -71,13 +80,30 @@ jobs:
 
             node -e '
               const fs = require("fs");
+
+              const gpPath = "android/gradle.properties";
+              let gp = fs.existsSync(gpPath) ? fs.readFileSync(gpPath, "utf8") : "";
+              if (/^\s*android\.enableMinifyInReleaseBuilds\s*=/m.test(gp)) {
+                gp = gp.replace(
+                  /^\s*android\.enableMinifyInReleaseBuilds\s*=.*$/gm,
+                  "android.enableMinifyInReleaseBuilds=false"
+                );
+              } else {
+                if (gp.length && !gp.endsWith("\n")) gp += "\n";
+                gp += "android.enableMinifyInReleaseBuilds=false\n";
+              }
+              fs.writeFileSync(gpPath, gp);
+
               const p = "android/app/build.gradle";
               let gradle = fs.readFileSync(p, "utf8");
+              if (/\bminifyEnabled\s+\S+/.test(gradle)) {
+                gradle = gradle.replace(/\bminifyEnabled\s+\S+/g, "minifyEnabled false");
+              }
               const releaseBlock = gradle.match(/release\s*\{[\s\S]*?\n\s*\}/);
               if (releaseBlock && !/signingConfig\s+/.test(releaseBlock[0])) {
                 gradle = gradle.replace(/release\s*\{/, "release {\n            signingConfig signingConfigs.debug");
-                fs.writeFileSync(p, gradle);
               }
+              fs.writeFileSync(p, gradle);
             '
 
             cd android
