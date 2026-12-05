@@ -1,4 +1,4 @@
-import { LiveDriverMarker, SafetyAlert, VehicleClass } from './schemas';
+﻿import { LiveDriverMarker, SafetyAlert, VehicleClass } from './schemas';
 
 const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:4000';
 
@@ -144,7 +144,7 @@ export class RideWebSocketClient {
       };
 
       this.ws.onerror = (event) => {
-        console.error('[RiderWebWS] WebSocket error:', event);
+        console.warn('[RiderWebWS] WebSocket transient error (reconnecting)...');
       };
     } catch (err) {
       console.error('[RiderWebWS] Failed to create WebSocket:', err);
