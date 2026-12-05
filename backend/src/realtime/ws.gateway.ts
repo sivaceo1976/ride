@@ -257,12 +257,31 @@ export class RealtimeGateway {
 
             const includeBusy = message.includeBusy ?? (!message.vehicleClass && message.radiusKm >= 50);
             // Immediately return current snapshot of nearby drivers
-            const nearby = await this.geoService.getNearbyDrivers(
+            const rawNearby = await this.geoService.getNearbyDrivers(
               message.lat,
               message.lng,
               message.radiusKm,
               message.vehicleClass,
               includeBusy
+            );
+
+            const nearby = await Promise.all(
+              rawNearby.map(async (d) => {
+                const profile = this.authService
+                  ? await this.authService.getUserById(d.driverId).catch(() => null)
+                  : null;
+                return {
+                  ...d,
+                  ...(profile
+                    ? {
+                        name: profile.name,
+                        phone: profile.phone,
+                        ...(profile.vehicleNumber ? { vehicleNumber: profile.vehicleNumber } : {}),
+                        ...(profile.vehiclePhoto ? { vehiclePhoto: profile.vehiclePhoto } : {}),
+                      }
+                    : {}),
+                };
+              })
             );
 
             ws.send(JSON.stringify({ type: 'NEARBY_DRIVERS', drivers: nearby }));

@@ -6,7 +6,7 @@ import {
   AuthUnauthorizedError,
   AuthValidationError,
 } from './auth.service.js';
-import { LoginSchema, RegisterSchema } from './auth.types.js';
+import { LoginSchema, OtpRequestSchema, OtpVerifySchema, RegisterSchema } from './auth.types.js';
 
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -55,6 +55,49 @@ export class AuthController {
         return res.status(401).json({ error: err.message });
       }
       return res.status(500).json({ error: err.message || 'Login failed' });
+    }
+  };
+
+  requestOtp = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const parsed = OtpRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: 'Validation failed',
+          details: parsed.error.format(),
+        });
+      }
+
+      const result = await this.authService.requestOtp(parsed.data);
+      return res.status(200).json(result);
+    } catch (err: any) {
+      if (err instanceof AuthValidationError) {
+        return res.status(400).json({ error: err.message });
+      }
+      return res.status(500).json({ error: err.message || 'Failed to send OTP' });
+    }
+  };
+
+  verifyOtp = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const parsed = OtpVerifySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: 'Validation failed',
+          details: parsed.error.format(),
+        });
+      }
+
+      const result = await this.authService.verifyOtp(parsed.data);
+      return res.status(200).json(result);
+    } catch (err: any) {
+      if (err instanceof AuthUnauthorizedError) {
+        return res.status(401).json({ error: err.message });
+      }
+      if (err instanceof AuthValidationError) {
+        return res.status(400).json({ error: err.message });
+      }
+      return res.status(500).json({ error: err.message || 'OTP verification failed' });
     }
   };
 

@@ -266,4 +266,59 @@ describe('End-to-End Integrated Ride-Hailing Server', () => {
     expect(matched.vehicleClass).toBe('BIKE');
     expect(matched.status).toBe('ONLINE');
   });
+
+  it('8. should return driver vehicleNumber and vehiclePhoto in GET /api/v1/drivers/nearby after OTP registration', async () => {
+    const otpReq = await fetch(`${baseUrl}/api/v1/auth/otp/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9000011111', role: 'DRIVER' }),
+    });
+    expect(otpReq.status).toBe(200);
+    const otpData: any = await otpReq.json();
+    expect(otpData.devOtp).toMatch(/^\d{6}$/);
+
+    const samplePhoto = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/';
+    const otpVerify = await fetch(`${baseUrl}/api/v1/auth/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: '9000011111',
+        otp: otpData.devOtp,
+        role: 'DRIVER',
+        name: 'Arun Kumar',
+        vehicleClass: 'SEDAN',
+        vehicleNumber: 'tn 29 xy 4321',
+        vehiclePhoto: samplePhoto,
+      }),
+    });
+    expect(otpVerify.status).toBe(200);
+    const driverAuth: any = await otpVerify.json();
+    expect(driverAuth.user.vehicleNumber).toBe('TN 29 XY 4321');
+    expect(driverAuth.user.vehiclePhoto).toBe(samplePhoto);
+
+    const dutyRes = await fetch(`${baseUrl}/api/v1/driver/duty`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        driverId: driverAuth.user.id,
+        status: 'ONLINE',
+        vehicleClass: 'SEDAN',
+        lat: 12.3712,
+        lng: 78.0067,
+      }),
+    });
+    expect(dutyRes.status).toBe(200);
+
+    const nearbyRes = await fetch(
+      `${baseUrl}/api/v1/drivers/nearby?lat=12.3712&lng=78.0067&radiusKm=15`
+    );
+    expect(nearbyRes.status).toBe(200);
+    const nearbyData: any = await nearbyRes.json();
+    const matched = nearbyData.drivers.find((d: any) => d.driverId === driverAuth.user.id);
+    expect(matched).toBeDefined();
+    expect(matched.name).toBe('Arun Kumar');
+    expect(matched.phone).toBe('+919000011111');
+    expect(matched.vehicleNumber).toBe('TN 29 XY 4321');
+    expect(matched.vehiclePhoto).toBe(samplePhoto);
+  });
 });

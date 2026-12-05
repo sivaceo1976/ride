@@ -38,6 +38,7 @@ export default function RiderBookingPage() {
     upsertNearbyDriver,
     removeNearbyDriver,
     seedNearbyDrivers,
+    setActiveRide,
     updateRideStatus,
     updateAssignedDriverTelemetry,
     addSafetyAlert,
@@ -234,9 +235,15 @@ export default function RiderBookingPage() {
               speed: msg.speed,
             });
           } else if (msg.type === 'RIDE_ACCEPTED') {
-            updateRideStatus(RideStatus.ACCEPTED, msg.driverId);
+            updateRideStatus(RideStatus.ACCEPTED, msg.driverId, msg.driverInfo);
+            if (!msg.driverInfo) {
+              apiClient
+                .getRide(msg.rideId)
+                .then((fullRide) => setActiveRide(fullRide))
+                .catch(() => {});
+            }
           } else if (msg.type === 'RIDE_STATUS_UPDATE') {
-            updateRideStatus(msg.status as RideStatus, msg.driverId);
+            updateRideStatus(msg.status as RideStatus, msg.driverId, msg.driverInfo);
           } else if (
             msg.type === 'SAFETY_CORRIDOR_DEVIATION' ||
             msg.type === 'SAFETY_UNSCHEDULED_STOP'
@@ -264,6 +271,7 @@ export default function RiderBookingPage() {
     upsertNearbyDriver,
     removeNearbyDriver,
     seedNearbyDrivers,
+    setActiveRide,
     updateRideStatus,
     updateAssignedDriverTelemetry,
     addSafetyAlert,

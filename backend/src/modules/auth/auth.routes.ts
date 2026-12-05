@@ -9,6 +9,8 @@ export function createAuthRouter(authService: AuthService): Router {
 
   router.post('/register', controller.register);
   router.post('/login', controller.login);
+  router.post('/otp/request', controller.requestOtp);
+  router.post('/otp/verify', controller.verifyOtp);
   router.get('/me', authenticateJwt(authService), controller.me);
 
   return router;

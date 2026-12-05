@@ -14,6 +14,7 @@ import {
   AuthUser,
   AuthUserSchema,
   LoginDto,
+  OtpRequestResponse,
   RegisterRiderDto,
 } from './schemas';
 
@@ -171,6 +172,28 @@ export const apiClient = {
       body: JSON.stringify(params),
     });
     return SupportTicketSchema.parse(raw);
+  },
+
+  async requestOtp(phone: string): Promise<OtpRequestResponse> {
+    return requestJson<OtpRequestResponse>('/api/v1/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ phone, role: 'RIDER' }),
+    });
+  },
+
+  async verifyOtp(payload: {
+    phone: string;
+    otp: string;
+    name?: string;
+  }): Promise<AuthResponse> {
+    const raw = await requestJson<unknown>('/api/v1/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        role: 'RIDER',
+      }),
+    });
+    return AuthResponseSchema.parse(raw);
   },
 
   async registerRider(payload: RegisterRiderDto): Promise<AuthResponse> {

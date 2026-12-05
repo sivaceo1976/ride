@@ -3,44 +3,82 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Loader2, UserPlus } from 'lucide-react';
+import { KeyRound, Loader2, Phone, UserPlus } from 'lucide-react';
 import { AuthCard } from '@/components/auth/AuthCard';
 import { ApiError, apiClient } from '@/lib/api-client';
-import { RegisterRiderSchema } from '@/lib/schemas';
 import { useAuthStore } from '@/store/useAuthStore';
+
+function formatIndianPhoneInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('+')) return trimmed;
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
+  return `+91${digits}`;
+}
 
 export default function RegisterPage() {
   const router = useRouter();
   const setAuth = useAuthStore((s) => s.setAuth);
 
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const parsed = RegisterRiderSchema.safeParse({ name, phone, email, password });
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message || 'Please check your registration details');
+    if (name.trim().length < 2) {
+      setError('Full name must be at least 2 characters.');
+      return;
+    }
+
+    const digits = phoneInput.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setError('Please enter a valid 10-digit phone number.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const res = await apiClient.registerRider(parsed.data);
+      const normalized = formatIndianPhoneInput(phoneInput);
+      const res = await apiClient.requestOtp(normalized);
+      setOtpSent(true);
+      setDevOtpHint(res.devOtp ?? null);
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : 'Unable to send OTP.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyAndRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const cleanOtp = otp.replace(/\D/g, '');
+    if (cleanOtp.length !== 6) {
+      setError('Enter the 6-digit OTP code.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const normalized = formatIndianPhoneInput(phoneInput);
+      const res = await apiClient.verifyOtp({
+        phone: normalized,
+        otp: cleanOtp,
+        name: name.trim(),
+      });
       setAuth(res.token, res.user);
       router.push('/');
     } catch (err: unknown) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError('Unable to create account. Please verify the backend is running.');
-      }
+      setError(err instanceof ApiError ? err.message : 'Registration failed.');
     } finally {
       setSubmitting(false);
     }
@@ -50,7 +88,7 @@ export default function RegisterPage() {
     <AuthCard
       badge="Rider Account"
       title="Create your Rider account"
-      subtitle="Sign up to request rides, track live drivers, and view trip history."
+      subtitle="Verify your mobile number to request rides and track live drivers."
       footer={
         <>
           Already have an account?{' '}
@@ -60,7 +98,7 @@ export default function RegisterPage() {
         </>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={otpSent ? handleVerifyAndRegister : handleRequestOtp} className="space-y-4">
         {error && (
           <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
             {error}
@@ -76,10 +114,11 @@ export default function RegisterPage() {
             type="text"
             autoComplete="name"
             required
+            disabled={otpSent}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Alex Morgan"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-60"
           />
         </div>
 
@@ -87,49 +126,51 @@ export default function RegisterPage() {
           <label htmlFor="phone" className="mb-1.5 block text-xs font-medium text-slate-300">
             Phone Number
           </label>
-          <input
-            id="phone"
-            type="tel"
-            autoComplete="tel"
-            required
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="+1 555 234 5678"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
+          <div className="flex gap-2">
+            <span className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm font-semibold text-indigo-400">
+              +91
+            </span>
+            <input
+              id="phone"
+              type="tel"
+              autoComplete="tel"
+              required
+              disabled={otpSent}
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(e.target.value)}
+              placeholder="98765 43210"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-60"
+            />
+          </div>
         </div>
 
-        <div>
-          <label htmlFor="email" className="mb-1.5 block text-xs font-medium text-slate-300">
-            Email Address
-          </label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="alex@example.com"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="password" className="mb-1.5 block text-xs font-medium text-slate-300">
-            Password
-          </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="new-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 6 characters"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-        </div>
+        {otpSent && (
+          <div>
+            <label htmlFor="otp" className="mb-1.5 block text-xs font-medium text-slate-300">
+              6-Digit OTP
+            </label>
+            <input
+              id="otp"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              required
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="••••••"
+              className="w-full rounded-lg border border-indigo-500/70 bg-slate-950 px-3.5 py-2.5 text-center font-mono text-lg font-bold tracking-[0.4em] text-white placeholder-slate-500 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+            />
+            {devOtpHint && (
+              <button
+                type="button"
+                onClick={() => setOtp(devOtpHint)}
+                className="mt-2 w-full text-center text-xs font-medium text-indigo-400 hover:text-indigo-300"
+              >
+                Dev OTP: {devOtpHint} (click to autofill, or use 123456)
+              </button>
+            )}
+          </div>
+        )}
 
         <button
           type="submit"
@@ -139,18 +180,38 @@ export default function RegisterPage() {
           {submitting ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Creating Rider Account...
+              {otpSent ? 'Creating Account...' : 'Sending OTP...'}
+            </>
+          ) : otpSent ? (
+            <>
+              <KeyRound className="h-4 w-4" />
+              Verify & Create Rider Account
             </>
           ) : (
             <>
-              <UserPlus className="h-4 w-4" />
-              Create Rider Account
+              <Phone className="h-4 w-4" />
+              Send OTP & Continue
             </>
           )}
         </button>
 
-        <p className="text-center text-[11px] text-slate-500">
-          Drivers register and sign in through the separate Driver Portal.
+        {otpSent && (
+          <button
+            type="button"
+            onClick={() => {
+              setOtpSent(false);
+              setOtp('');
+              setDevOtpHint(null);
+            }}
+            className="w-full text-center text-xs font-medium text-slate-400 hover:text-slate-200"
+          >
+            Edit details / resend OTP
+          </button>
+        )}
+
+        <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500">
+          <UserPlus className="h-3.5 w-3.5" />
+          Drivers register via the Driver mobile app.
         </p>
       </form>
     </AuthCard>

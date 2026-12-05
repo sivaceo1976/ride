@@ -58,10 +58,22 @@ export const CreateRideRequestSchema = z.object({
 
 export type CreateRideRequestDto = z.infer<typeof CreateRideRequestSchema>;
 
+export const DriverInfoSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  phone: z.string(),
+  vehicleClass: VehicleClassSchema.optional(),
+  vehicleNumber: z.string().optional(),
+  vehiclePhoto: z.string().optional(),
+});
+
+export type DriverInfo = z.infer<typeof DriverInfoSchema>;
+
 export const RideSchema = z.object({
   id: z.string().uuid(),
   riderId: z.string().uuid(),
   driverId: z.string().uuid().nullable().optional(),
+  driverInfo: DriverInfoSchema.nullable().optional(),
   status: RideStatusSchema.default(RideStatus.REQUESTED),
   pickupAddress: z.string(),
   pickupLocation: CoordinateSchema,
@@ -155,10 +167,11 @@ export const AuthUserSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
   phone: z.string(),
-  email: z.string().email(),
+  email: z.string().email().optional(),
   role: AuthRoleSchema,
   vehicleClass: z.enum(['BIKE', 'SEDAN', 'SUV']).optional(),
   vehicleNumber: z.string().optional(),
+  vehiclePhoto: z.string().optional(),
   createdAt: z.number(),
 });
 
@@ -171,11 +184,36 @@ export const AuthResponseSchema = z.object({
 
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
+export const OtpRequestSchema = z.object({
+  phone: z.string().trim().min(7, 'Phone number must be at least 7 digits').max(20),
+  role: z.enum(['RIDER', 'DRIVER']).optional().default('RIDER'),
+});
+
+export type OtpRequestDto = z.infer<typeof OtpRequestSchema>;
+
+export const OtpVerifySchema = z.object({
+  phone: z.string().trim().min(7, 'Phone number must be at least 7 digits').max(20),
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+  role: z.enum(['RIDER', 'DRIVER']).optional().default('RIDER'),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100).optional(),
+});
+
+export type OtpVerifyDto = z.infer<typeof OtpVerifySchema>;
+
+export interface OtpRequestResponse {
+  ok: true;
+  phone: string;
+  role: 'RIDER' | 'DRIVER';
+  expiresInSeconds: number;
+  isNewUser: boolean;
+  devOtp?: string;
+}
+
 export const RegisterRiderSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
   phone: z.string().trim().min(7, 'Phone number must be at least 7 digits').max(20),
-  email: z.string().trim().email('Please enter a valid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+  email: z.string().trim().email('Please enter a valid email address').optional(),
+  password: z.string().min(6, 'Password must be at least 6 characters').max(128).optional(),
 });
 
 export type RegisterRiderDto = z.infer<typeof RegisterRiderSchema>;

@@ -14,6 +14,13 @@
         {
           "locationWhenInUsePermission": "Allow Veloce Driver to share your live location while online and on trips."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Veloce Driver to select your vehicle photo from the gallery.",
+          "cameraPermission": "Allow Veloce Driver to take a photo of your vehicle."
+        }
       ]
     ],
     "ios": {

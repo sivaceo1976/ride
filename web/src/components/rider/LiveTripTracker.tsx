@@ -162,24 +162,38 @@ export function LiveTripTracker({ onUntrack }: LiveTripTrackerProps) {
         {/* Assigned Driver & Live Telemetry Card */}
         {!isSearching && activeRide.driverId && (
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-600/20 text-sm font-bold text-indigo-300 ring-1 ring-indigo-500/40">
-                  DR
-                </div>
+                {activeRide.driverInfo?.vehiclePhoto ? (
+                  <img
+                    src={activeRide.driverInfo.vehiclePhoto}
+                    alt={activeRide.driverInfo.vehicleNumber || 'Driver vehicle'}
+                    className="h-12 w-16 rounded-xl border border-slate-700 object-cover"
+                  />
+                ) : (
+                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-600/20 text-sm font-bold text-indigo-300 ring-1 ring-indigo-500/40">
+                    DR
+                  </div>
+                )}
                 <div>
                   <div className="text-sm font-bold text-white">
-                    Driver #{activeRide.driverId.slice(-6)}
+                    {activeRide.driverInfo?.name || `Driver #${activeRide.driverId.slice(-6)}`}
                   </div>
-                  <div className="text-xs text-slate-400">
-                    {activeRide.vehicleClass} · 4.94 ★ · Verified Partner
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                    <span>{activeRide.driverInfo?.vehicleClass || activeRide.vehicleClass}</span>
+                    {activeRide.driverInfo?.vehicleNumber && (
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-200 ring-1 ring-slate-700">
+                        {activeRide.driverInfo.vehicleNumber}
+                      </span>
+                    )}
+                    <span>· Verified Partner</span>
                   </div>
                 </div>
               </div>
               <button
                 type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                title="Emergency / Driver Contact"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                title={activeRide.driverInfo?.phone || 'Emergency / Driver Contact'}
               >
                 <PhoneCall className="h-4 w-4" />
               </button>

@@ -3,24 +3,26 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import OsmMapView, { OsmCoordinate, OsmMapMarker } from '../components/OsmMapView';
 import { useAuth } from '../src/context/AuthContext';
 import { ApiError, driverApi } from '../src/lib/api';
 import { CORRIDOR_HUBS } from '../src/lib/config';
+import { formatInrFare, NV_COLORS } from '../src/lib/theme';
 import { ActiveRide, Coordinate, RideOffer, VehicleClass } from '../src/lib/types';
 import { DriverWebSocketClient, WsStatus } from '../src/lib/ws';
 
 export default function DriverConsoleScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { token, user, isHydrated, logout } = useAuth();
 
   const [wsStatus, setWsStatus] = useState<WsStatus>('DISCONNECTED');
@@ -38,6 +40,7 @@ export default function DriverConsoleScreen() {
   const [sessionTrips, setSessionTrips] = useState(0);
   const [sessionEarnings, setSessionEarnings] = useState(0);
   const [routeCoordinates, setRouteCoordinates] = useState<OsmCoordinate[]>([]);
+  const [recenterNonce, setRecenterNonce] = useState(0);
 
   const wsRef = useRef<DriverWebSocketClient | null>(null);
   const driverCoordRef = useRef(driverCoord);
@@ -211,7 +214,7 @@ export default function DriverConsoleScreen() {
         longitude: driverCoord.lng,
         title: 'You',
         type: 'user',
-        color: isOnline ? '#10b981' : '#64748b',
+        color: isOnline ? NV_COLORS.tangerine : NV_COLORS.operaRed,
       },
     ];
     if (activeRide) {
@@ -223,7 +226,7 @@ export default function DriverConsoleScreen() {
           title: 'Pickup',
           description: activeRide.pickupAddress,
           type: 'pickup',
-          color: '#4f46e5',
+          color: NV_COLORS.info,
         },
         {
           id: 'dropoff',
@@ -232,7 +235,7 @@ export default function DriverConsoleScreen() {
           title: 'Dropoff',
           description: activeRide.dropoffAddress,
           type: 'dropoff',
-          color: '#e11d48',
+          color: NV_COLORS.tangerine,
         }
       );
     }
@@ -364,26 +367,73 @@ export default function DriverConsoleScreen() {
     }
   };
 
+  const handleRecenter = async () => {
+    setRecenterNonce((n) => n + 1);
+    try {
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status === 'granted') {
+        const pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        setDriverCoord({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      }
+    } catch {
+      // Keep current coordinate if GPS refresh fails
+    }
+  };
+
   if (!isHydrated || !token || !user) {
     return (
-      <SafeAreaView style={styles.loadingScreen}>
-        <ActivityIndicator size="large" color="#34d399" />
+      <View style={[styles.loadingScreen, { paddingTop: Math.max(insets.top, 16) + 8 }]}>
+        <ActivityIndicator size="large" color={NV_COLORS.tangerine} />
         <Text style={styles.loadingText}>Checking driver session...</Text>
-      </SafeAreaView>
+      </View>
     );
   }
 
+  const wsBadgeTone =
+    wsStatus === 'CONNECTED'
+      ? styles.wsPillConnected
+      : wsStatus === 'RECONNECTING' || wsStatus === 'CONNECTING'
+      ? styles.wsPillWarn
+      : styles.wsPillOffline;
+
+  const tripStepIndex =
+    activeRide?.status === 'IN_TRANSIT'
+      ? 2
+      : activeRide?.status === 'ARRIVED_AT_PICKUP'
+      ? 1
+      : 0;
+
   return (
-    <SafeAreaView style={styles.safe}>
-      {/* Top Bar */}
-      <View style={styles.topBar}>
-        <View>
-          <Text style={styles.userName}>
+    <View style={styles.container}>
+      {/* Full-Screen Dark Matter Map */}
+      <OsmMapView
+        style={StyleSheet.absoluteFill}
+        center={{
+          latitude: driverCoord.lat,
+          longitude: driverCoord.lng,
+          zoom: 14,
+        }}
+        markers={mapMarkers}
+        routeCoordinates={routeCoordinates}
+        recenterNonce={recenterNonce}
+      />
+
+      {/* Floating Top Bar */}
+      <View style={[styles.floatingTopBar, { top: Math.max(insets.top, 16) + 8 }]}>
+        <View style={styles.topInfo}>
+          <Text style={styles.userName} numberOfLines={1}>
             {user.name} · {user.vehicleClass || 'SEDAN'}
           </Text>
-          <Text style={styles.wsBadge}>
-            {user.vehicleNumber || 'UNASSIGNED'} · WS: {wsStatus}
-          </Text>
+          <View style={styles.badgeRow}>
+            <View style={styles.platePill}>
+              <Text style={styles.plateText}>{user.vehicleNumber || 'UNASSIGNED'}</Text>
+            </View>
+            <View style={[styles.wsPill, wsBadgeTone]}>
+              <Text style={styles.wsPillText}>{wsStatus}</Text>
+            </View>
+          </View>
         </View>
         <View style={styles.topActions}>
           <Pressable
@@ -391,7 +441,9 @@ export default function DriverConsoleScreen() {
             disabled={Boolean(activeRide)}
             onPress={toggleDuty}
           >
-            <Text style={styles.dutyText}>{isOnline ? 'ONLINE' : 'GO ONLINE'}</Text>
+            <Text style={[styles.dutyText, isOnline && styles.dutyTextOnline]}>
+              {isOnline ? 'ONLINE' : 'OFFLINE'}
+            </Text>
           </Pressable>
           <Pressable
             style={styles.signOutBtn}
@@ -406,118 +458,243 @@ export default function DriverConsoleScreen() {
         </View>
       </View>
 
-      {/* Map */}
-      <View style={styles.mapContainer}>
-        <OsmMapView
-          style={styles.map}
-          center={{
-            latitude: driverCoord.lat,
-            longitude: driverCoord.lng,
-            zoom: 14,
-          }}
-          markers={mapMarkers}
-          routeCoordinates={routeCoordinates}
-        />
-      </View>
+      {/* Recenter Map FAB */}
+      <Pressable
+        style={[styles.recenterBtn, { top: Math.max(insets.top, 16) + 92 }]}
+        onPress={handleRecenter}
+        accessibilityLabel="Recenter map"
+      >
+        <Text style={styles.recenterIcon}>◎</Text>
+      </Pressable>
 
-      {/* Bottom Controls */}
-      <ScrollView style={styles.sheet} contentContainerStyle={styles.sheetContent}>
-        <View style={styles.statsRow}>
-          <View style={styles.statBox}>
-            <Text style={styles.statLabel}>TRIPS</Text>
-            <Text style={styles.statValue}>{sessionTrips}</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statLabel}>EARNINGS</Text>
-            <Text style={styles.statValue}>${sessionEarnings.toFixed(2)}</Text>
-          </View>
-        </View>
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
-        {activeRide ? (
-          <View style={styles.tripCard}>
-            <Text style={styles.tripStatus}>
-              {activeRide.status.replace(/_/g, ' ')} · ${activeRide.fareBreakdown.totalFare.toFixed(2)}
-            </Text>
-            <Text style={styles.tripAddr}>Pickup: {activeRide.pickupAddress}</Text>
-            <Text style={styles.tripAddr}>Dropoff: {activeRide.dropoffAddress}</Text>
-
-            {activeRide.status === 'ACCEPTED' && (
-              <Pressable style={styles.primaryBtn} disabled={busy} onPress={handleArrive}>
-                <Text style={styles.primaryBtnText}>Arrived at Pickup</Text>
-              </Pressable>
-            )}
-
-            {activeRide.status === 'ARRIVED_AT_PICKUP' && (
-              <View style={styles.otpRow}>
-                <TextInput
-                  style={styles.otpInput}
-                  keyboardType="number-pad"
-                  maxLength={4}
-                  placeholder="4-digit OTP"
-                  placeholderTextColor="#64748b"
-                  value={otpInput}
-                  onChangeText={(t) => setOtpInput(t.replace(/\D/g, '').slice(0, 4))}
-                />
-                <Pressable
-                  style={[styles.primaryBtn, styles.flexBtn]}
-                  disabled={busy || otpInput.length !== 4}
-                  onPress={handleStart}
-                >
-                  <Text style={styles.primaryBtnText}>Start Trip</Text>
-                </Pressable>
-              </View>
-            )}
-
-            {activeRide.status === 'IN_TRANSIT' && (
-              <Pressable style={styles.primaryBtn} disabled={busy} onPress={handleComplete}>
-                <Text style={styles.primaryBtnText}>Complete Trip</Text>
-              </Pressable>
-            )}
-          </View>
-        ) : (
-          <View>
-            <Text style={styles.sectionLabel}>Corridor Position</Text>
-            <View style={styles.chipRow}>
-              {CORRIDOR_HUBS.map((hub) => (
-                <Pressable
-                  key={hub.name}
-                  style={styles.chip}
-                  onPress={() => setDriverCoord({ lat: hub.lat, lng: hub.lng })}
-                >
-                  <Text style={styles.chipText}>{hub.name}</Text>
-                </Pressable>
-              ))}
+      {/* Floating Bottom Sheet Card */}
+      <View style={[styles.bottomSheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
+        <View style={styles.sheetHandle} />
+        <ScrollView
+          style={styles.sheetScroll}
+          contentContainerStyle={styles.sheetContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.statsRow}>
+            <View style={styles.statBox}>
+              <Text style={styles.statLabel}>TRIPS</Text>
+              <Text style={styles.statValue}>{sessionTrips}</Text>
+            </View>
+            <View style={styles.statBox}>
+              <Text style={styles.statLabel}>EARNINGS</Text>
+              <Text style={[styles.statValue, styles.earningsValue]}>
+                {sessionEarnings > 0 ? formatInrFare(sessionEarnings) : '₹0'}
+              </Text>
+            </View>
+            <View style={styles.statBox}>
+              <Text style={styles.statLabel}>DUTY</Text>
+              <Text
+                style={[
+                  styles.statDutyValue,
+                  { color: isOnline ? NV_COLORS.tangerine : NV_COLORS.operaRed },
+                ]}
+              >
+                {isOnline ? 'ACTIVE' : 'OFFLINE'}
+              </Text>
             </View>
           </View>
-        )}
-      </ScrollView>
+
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+
+          {activeRide ? (
+            <View style={styles.tripCard}>
+              <View style={styles.tripHeaderRow}>
+                <View style={styles.tripStatusPill}>
+                  <Text style={styles.tripStatusText}>
+                    {activeRide.status.replace(/_/g, ' ')}
+                  </Text>
+                </View>
+                <Text style={styles.tripFareText}>
+                  {formatInrFare(activeRide.fareBreakdown.totalFare)}
+                </Text>
+              </View>
+
+              {/* 3-Step Trip Progression */}
+              <View style={styles.stepProgressRow}>
+                {['1. Arrive', '2. Verify OTP', '3. Complete'].map((label, idx) => {
+                  const active = idx <= tripStepIndex;
+                  return (
+                    <View key={label} style={styles.stepItem}>
+                      <View
+                        style={[
+                          styles.stepBar,
+                          active ? styles.stepBarActive : styles.stepBarIdle,
+                        ]}
+                      />
+                      <Text style={[styles.stepLabel, active && styles.stepLabelActive]}>
+                        {label}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+
+              <View style={styles.routeCard}>
+                <View style={styles.routeLine}>
+                  <View style={[styles.routeDot, { backgroundColor: NV_COLORS.tangerine }]} />
+                  <Text style={styles.tripAddr} numberOfLines={2}>
+                    {activeRide.pickupAddress}
+                  </Text>
+                </View>
+                <View style={styles.routeDivider} />
+                <View style={styles.routeLine}>
+                  <View style={[styles.routeDot, { backgroundColor: NV_COLORS.operaRed }]} />
+                  <Text style={styles.tripAddr} numberOfLines={2}>
+                    {activeRide.dropoffAddress}
+                  </Text>
+                </View>
+              </View>
+
+              {activeRide.status === 'ACCEPTED' && (
+                <Pressable style={styles.primaryBtn} disabled={busy} onPress={handleArrive}>
+                  <Text style={styles.primaryBtnText}>
+                    {busy ? 'UPDATING...' : 'ARRIVED AT PICKUP'}
+                  </Text>
+                </Pressable>
+              )}
+
+              {activeRide.status === 'ARRIVED_AT_PICKUP' && (
+                <View style={styles.otpRow}>
+                  <TextInput
+                    style={styles.otpInput}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    placeholder="4-digit OTP"
+                    placeholderTextColor={NV_COLORS.textDim}
+                    value={otpInput}
+                    onChangeText={(t) => setOtpInput(t.replace(/\D/g, '').slice(0, 4))}
+                  />
+                  <Pressable
+                    style={[
+                      styles.primaryBtn,
+                      styles.flexBtn,
+                      (busy || otpInput.length !== 4) && styles.disabledBtn,
+                    ]}
+                    disabled={busy || otpInput.length !== 4}
+                    onPress={handleStart}
+                  >
+                    <Text style={styles.primaryBtnText}>
+                      {busy ? 'STARTING...' : 'START TRIP'}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {activeRide.status === 'IN_TRANSIT' && (
+                <Pressable style={styles.primaryBtn} disabled={busy} onPress={handleComplete}>
+                  <Text style={styles.primaryBtnText}>
+                    {busy ? 'COMPLETING...' : 'COMPLETE TRIP'}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : (
+            <View style={styles.idleControls}>
+              <Text style={styles.sectionLabel}>Corridor Position</Text>
+              <View style={styles.chipRow}>
+                {CORRIDOR_HUBS.map((hub) => {
+                  const selected =
+                    Math.abs(driverCoord.lat - hub.lat) < 0.004 &&
+                    Math.abs(driverCoord.lng - hub.lng) < 0.004;
+                  return (
+                    <Pressable
+                      key={hub.name}
+                      style={[styles.chip, selected && styles.chipActive]}
+                      onPress={() => {
+                        setDriverCoord({ lat: hub.lat, lng: hub.lng });
+                        setRecenterNonce((n) => n + 1);
+                      }}
+                    >
+                      <Text style={[styles.chipText, selected && styles.chipTextActive]}>
+                        {hub.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Pressable
+                style={[
+                  styles.primaryBtn,
+                  isOnline ? styles.offlineActionBtn : styles.onlineActionBtn,
+                ]}
+                onPress={toggleDuty}
+              >
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    isOnline && styles.offlineActionText,
+                  ]}
+                >
+                  {isOnline ? 'GO OFFLINE' : 'GO ONLINE'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+        </ScrollView>
+      </View>
 
       {/* Incoming Offer Modal */}
       <Modal visible={Boolean(pendingOffer && !activeRide)} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
+        <View
+          style={[
+            styles.modalBackdrop,
+            { paddingBottom: Math.max(insets.bottom, 16) + 8 },
+          ]}
+        >
           <View style={styles.modalCard}>
             {pendingOffer && (
               <>
                 <View style={styles.modalHeader}>
-                  <Text style={styles.modalTag}>NEW RIDE OFFER</Text>
-                  <Text style={styles.modalTimer}>{remainingSec}s</Text>
+                  <View style={styles.modalTagPill}>
+                    <Text style={styles.modalTag}>NEW RIDE OFFER</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.modalTimerPill,
+                      remainingSec <= 5 && styles.modalTimerUrgent,
+                    ]}
+                  >
+                    <Text style={styles.modalTimer}>{remainingSec}s</Text>
+                  </View>
                 </View>
 
-                <Text style={styles.modalFare}>
-                  ${pendingOffer.estimatedFare.toFixed(2)}
-                  {(pendingOffer.surgeMultiplier ?? 1) > 1
-                    ? ` · ${pendingOffer.surgeMultiplier?.toFixed(1)}x Surge`
-                    : ''}
-                </Text>
+                <View style={styles.modalFareRow}>
+                  <Text style={styles.modalFare}>
+                    {formatInrFare(pendingOffer.estimatedFare)}
+                  </Text>
+                  {(pendingOffer.surgeMultiplier ?? 1) > 1 ? (
+                    <View style={styles.surgePill}>
+                      <Text style={styles.surgeText}>
+                        {pendingOffer.surgeMultiplier?.toFixed(1)}x SURGE
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
                 <Text style={styles.modalMeta}>
                   {pendingOffer.estimatedDistanceKm.toFixed(1)} km · ~
                   {Math.round(pendingOffer.estimatedDurationMin)} min
                 </Text>
 
-                <Text style={styles.modalAddr}>Pickup: {pendingOffer.pickupAddress}</Text>
-                <Text style={styles.modalAddr}>Dropoff: {pendingOffer.dropoffAddress}</Text>
+                <View style={styles.routeCard}>
+                  <View style={styles.routeLine}>
+                    <View style={[styles.routeDot, { backgroundColor: NV_COLORS.tangerine }]} />
+                    <Text style={styles.modalAddr} numberOfLines={2}>
+                      {pendingOffer.pickupAddress}
+                    </Text>
+                  </View>
+                  <View style={styles.routeDivider} />
+                  <View style={styles.routeLine}>
+                    <View style={[styles.routeDot, { backgroundColor: NV_COLORS.operaRed }]} />
+                    <Text style={styles.modalAddr} numberOfLines={2}>
+                      {pendingOffer.dropoffAddress}
+                    </Text>
+                  </View>
+                </View>
 
                 <View style={styles.modalActions}>
                   <Pressable
@@ -525,14 +702,14 @@ export default function DriverConsoleScreen() {
                     disabled={busy}
                     onPress={handleReject}
                   >
-                    <Text style={styles.rejectText}>Reject</Text>
+                    <Text style={styles.rejectText}>DECLINE</Text>
                   </Pressable>
                   <Pressable
                     style={styles.acceptBtn}
                     disabled={busy}
                     onPress={handleAccept}
                   >
-                    <Text style={styles.acceptText}>Accept</Text>
+                    <Text style={styles.acceptText}>ACCEPT RIDE</Text>
                   </Pressable>
                 </View>
               </>
@@ -540,128 +717,354 @@ export default function DriverConsoleScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0a0d14' },
-  loadingScreen: { flex: 1, backgroundColor: '#0a0d14', justifyContent: 'center', alignItems: 'center' },
-  loadingText: { color: '#94a3b8', marginTop: 12, fontSize: 14 },
-  topBar: {
+  container: { flex: 1, backgroundColor: NV_COLORS.surface },
+  loadingScreen: {
+    flex: 1,
+    backgroundColor: NV_COLORS.surface,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: { color: NV_COLORS.textMuted, marginTop: 12, fontSize: 14 },
+  floatingTopBar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: '#0f172a',
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
+    paddingVertical: 11,
+    borderRadius: 20,
+    backgroundColor: 'rgba(13, 16, 23, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    elevation: 12,
   },
-  userName: { color: '#f8fafc', fontSize: 14, fontWeight: '700' },
-  wsBadge: { color: '#34d399', fontSize: 11, fontWeight: '600' },
+  topInfo: { flex: 1, gap: 5 },
+  userName: { color: NV_COLORS.white, fontSize: 14, fontWeight: '800' },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  platePill: {
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    borderRadius: 7,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  plateText: {
+    color: NV_COLORS.white,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  wsPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  wsPillConnected: {
+    backgroundColor: 'rgba(255, 107, 0, 0.16)',
+    borderColor: 'rgba(255, 107, 0, 0.5)',
+  },
+  wsPillWarn: {
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+  },
+  wsPillOffline: {
+    backgroundColor: 'rgba(255, 42, 75, 0.16)',
+    borderColor: 'rgba(255, 42, 75, 0.45)',
+  },
+  wsPillText: { color: NV_COLORS.white, fontSize: 10, fontWeight: '700' },
   topActions: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  dutyBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
-  dutyOnline: { backgroundColor: '#059669' },
-  dutyOffline: { backgroundColor: '#334155' },
-  dutyText: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
-  signOutBtn: { backgroundColor: '#1e293b', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 },
-  signOutText: { color: '#e2e8f0', fontSize: 12, fontWeight: '600' },
-  mapContainer: { flex: 1, minHeight: 240 },
-  map: { flex: 1 },
-  sheet: {
-    maxHeight: 270,
-    backgroundColor: '#111827',
-    borderTopWidth: 1,
-    borderTopColor: '#1e293b',
+  dutyBtn: {
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
   },
-  sheetContent: { padding: 14, gap: 10 },
+  dutyOnline: {
+    backgroundColor: NV_COLORS.tangerine,
+    borderColor: NV_COLORS.tangerine,
+  },
+  dutyOffline: {
+    backgroundColor: 'rgba(255, 42, 75, 0.16)',
+    borderColor: NV_COLORS.operaRed,
+  },
+  dutyText: { color: NV_COLORS.operaRed, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
+  dutyTextOnline: { color: NV_COLORS.onPrimary },
+  signOutBtn: {
+    minHeight: 40,
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  signOutText: { color: NV_COLORS.white, fontSize: 12, fontWeight: '700' },
+  recenterBtn: {
+    position: 'absolute',
+    right: 16,
+    zIndex: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(13, 16, 23, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  recenterIcon: { color: NV_COLORS.white, fontSize: 20, fontWeight: '700' },
+  bottomSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
+    maxHeight: '50%',
+    backgroundColor: NV_COLORS.surfaceCard,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.5,
+    shadowRadius: 18,
+    elevation: 16,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: NV_COLORS.surfaceHighest,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  sheetScroll: { flexGrow: 0 },
+  sheetContent: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, gap: 12 },
   statsRow: { flexDirection: 'row', gap: 10 },
   statBox: {
     flex: 1,
-    backgroundColor: '#0a0d14',
-    borderRadius: 10,
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderRadius: 14,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
-  statLabel: { color: '#94a3b8', fontSize: 10, fontWeight: '700' },
-  statValue: { color: '#f8fafc', fontSize: 18, fontWeight: '800', marginTop: 2 },
-  sectionLabel: { color: '#94a3b8', fontSize: 11, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 },
+  statLabel: { color: NV_COLORS.textDim, fontSize: 10, fontWeight: '700', letterSpacing: 0.7 },
+  statValue: { color: NV_COLORS.white, fontSize: 18, fontWeight: '800', marginTop: 3 },
+  earningsValue: { color: NV_COLORS.tangerine },
+  statDutyValue: { fontSize: 14, fontWeight: '900', marginTop: 6, letterSpacing: 0.6 },
+  idleControls: { gap: 10 },
+  sectionLabel: {
+    color: NV_COLORS.textDim,
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.7,
+  },
   chipRow: { flexDirection: 'row', gap: 8 },
   chip: {
     flex: 1,
-    backgroundColor: '#0a0d14',
+    minHeight: 40,
+    backgroundColor: NV_COLORS.surfaceHigh,
     borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 10,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: 12,
     paddingVertical: 10,
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  chipText: { color: '#f8fafc', fontSize: 12, fontWeight: '600' },
-  error: { backgroundColor: 'rgba(244,63,94,0.12)', color: '#fda4af', padding: 10, borderRadius: 10, fontSize: 12 },
-  tripCard: { gap: 8 },
-  tripStatus: { color: '#34d399', fontSize: 14, fontWeight: '800' },
-  tripAddr: { color: '#cbd5e1', fontSize: 12 },
-  otpRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  otpInput: {
-    width: 120,
-    backgroundColor: '#0a0d14',
+  chipActive: {
+    borderColor: NV_COLORS.tangerine,
+    backgroundColor: 'rgba(255, 107, 0, 0.14)',
+  },
+  chipText: { color: NV_COLORS.textMuted, fontSize: 12, fontWeight: '600' },
+  chipTextActive: { color: NV_COLORS.white, fontWeight: '800' },
+  error: {
+    backgroundColor: 'rgba(255, 42, 75, 0.14)',
     borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 10,
+    borderColor: 'rgba(255, 42, 75, 0.45)',
+    color: '#FECDD3',
+    padding: 10,
+    borderRadius: 12,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  tripCard: { gap: 10 },
+  tripHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  tripStatusPill: {
+    backgroundColor: 'rgba(255, 107, 0, 0.16)',
+    borderWidth: 1,
+    borderColor: NV_COLORS.tangerine,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  tripStatusText: {
+    color: NV_COLORS.tangerine,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  tripFareText: { color: NV_COLORS.white, fontSize: 20, fontWeight: '900' },
+  stepProgressRow: { flexDirection: 'row', gap: 8 },
+  stepItem: { flex: 1, gap: 4 },
+  stepBar: { height: 4, borderRadius: 2 },
+  stepBarActive: { backgroundColor: NV_COLORS.tangerine },
+  stepBarIdle: { backgroundColor: NV_COLORS.surfaceHighest },
+  stepLabel: { color: NV_COLORS.textDim, fontSize: 10, fontWeight: '700' },
+  stepLabelActive: { color: NV_COLORS.white },
+  routeCard: {
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    gap: 8,
+  },
+  routeLine: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  routeDot: { width: 10, height: 10, borderRadius: 5 },
+  routeDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    marginLeft: 20,
+  },
+  tripAddr: { flex: 1, color: NV_COLORS.white, fontSize: 13, fontWeight: '600' },
+  otpRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  otpInput: {
+    width: 124,
+    minHeight: 48,
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    borderRadius: 14,
     paddingHorizontal: 12,
-    paddingVertical: 11,
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '700',
+    color: NV_COLORS.white,
+    fontSize: 17,
+    fontWeight: '800',
     textAlign: 'center',
+    letterSpacing: 3,
   },
   flexBtn: { flex: 1 },
   primaryBtn: {
-    backgroundColor: '#059669',
-    borderRadius: 10,
+    minHeight: 50,
+    backgroundColor: NV_COLORS.tangerine,
+    borderRadius: 14,
     paddingVertical: 12,
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  primaryBtnText: { color: '#ffffff', fontSize: 14, fontWeight: '700' },
+  disabledBtn: { opacity: 0.45 },
+  onlineActionBtn: { backgroundColor: NV_COLORS.tangerine },
+  offlineActionBtn: {
+    backgroundColor: 'rgba(255, 42, 75, 0.14)',
+    borderWidth: 1.5,
+    borderColor: NV_COLORS.operaRed,
+  },
+  primaryBtnText: {
+    color: NV_COLORS.onPrimary,
+    fontSize: 15,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  offlineActionText: { color: NV_COLORS.operaRed },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.72)',
+    backgroundColor: 'rgba(7, 9, 13, 0.82)',
     justifyContent: 'flex-end',
     padding: 16,
   },
   modalCard: {
-    backgroundColor: '#111827',
-    borderRadius: 20,
+    backgroundColor: NV_COLORS.surfaceCard,
+    borderRadius: 24,
     padding: 20,
-    borderWidth: 1,
-    borderColor: '#10b981',
-    gap: 8,
+    borderWidth: 1.5,
+    borderColor: NV_COLORS.tangerine,
+    gap: 10,
   },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  modalTag: { color: '#34d399', fontSize: 12, fontWeight: '800' },
-  modalTimer: { color: '#f8fafc', fontSize: 14, fontWeight: '800' },
-  modalFare: { color: '#ffffff', fontSize: 26, fontWeight: '800' },
-  modalMeta: { color: '#94a3b8', fontSize: 13 },
-  modalAddr: { color: '#e2e8f0', fontSize: 13 },
-  modalActions: { flexDirection: 'row', gap: 12, marginTop: 10 },
+  modalTagPill: {
+    backgroundColor: NV_COLORS.primaryContainer,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: NV_COLORS.tangerine,
+  },
+  modalTag: { color: NV_COLORS.tangerine, fontSize: 11, fontWeight: '900', letterSpacing: 0.7 },
+  modalTimerPill: {
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  modalTimerUrgent: {
+    backgroundColor: 'rgba(255, 42, 75, 0.2)',
+    borderColor: NV_COLORS.operaRed,
+  },
+  modalTimer: { color: NV_COLORS.white, fontSize: 14, fontWeight: '900' },
+  modalFareRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  modalFare: { color: NV_COLORS.white, fontSize: 30, fontWeight: '900' },
+  surgePill: {
+    backgroundColor: 'rgba(255, 42, 75, 0.18)',
+    borderWidth: 1,
+    borderColor: NV_COLORS.operaRed,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  surgeText: { color: NV_COLORS.operaRed, fontSize: 11, fontWeight: '800' },
+  modalMeta: { color: NV_COLORS.textMuted, fontSize: 13, fontWeight: '600' },
+  modalAddr: { flex: 1, color: NV_COLORS.white, fontSize: 13, fontWeight: '600' },
+  modalActions: { flexDirection: 'row', gap: 12, marginTop: 8 },
   rejectBtn: {
     flex: 1,
-    backgroundColor: 'rgba(244,63,94,0.16)',
-    borderWidth: 1,
-    borderColor: '#f43f5e',
-    borderRadius: 12,
-    paddingVertical: 14,
+    minHeight: 50,
+    backgroundColor: 'rgba(255, 42, 75, 0.14)',
+    borderWidth: 1.5,
+    borderColor: NV_COLORS.operaRed,
+    borderRadius: 14,
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  rejectText: { color: '#fda4af', fontSize: 15, fontWeight: '700' },
+  rejectText: { color: NV_COLORS.operaRed, fontSize: 15, fontWeight: '900', letterSpacing: 0.5 },
   acceptBtn: {
     flex: 1,
-    backgroundColor: '#059669',
-    borderRadius: 12,
-    paddingVertical: 14,
+    minHeight: 50,
+    backgroundColor: NV_COLORS.tangerine,
+    borderRadius: 14,
+    justifyContent: 'center',
     alignItems: 'center',
   },
-  acceptText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
+  acceptText: { color: NV_COLORS.onPrimary, fontSize: 15, fontWeight: '900', letterSpacing: 0.5 },
 });

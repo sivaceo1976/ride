@@ -22,7 +22,7 @@ import { VehicleClass } from './modules/vehicles/types.js';
 export function createApp() {
   const app = express();
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: '5mb' }));
 
   // Request logger
   app.use((req, res, next) => {
@@ -45,6 +45,8 @@ export function createApp() {
   const dispatchEngine = new DispatchEngine(redis, geoService, lockManager, pubSubService);
   const pricingService = new PricingService(redis);
   const surgeAgent = new DynamicSurgeAgent(pricingService);
+  const authService = new AuthService(redis);
+  void authService.seedDefaultAdmin();
   const rideService = new RideService(
     lockManager,
     geoService,
@@ -52,12 +54,11 @@ export function createApp() {
     dispatchEngine,
     undefined,
     pricingService,
-    surgeAgent
+    surgeAgent,
+    authService
   );
   const safetyAgent = new RouteSafetyAgent(pubSubService);
   const supportAgent = new CustomerSupportAgent(rideService, safetyAgent);
-  const authService = new AuthService(redis);
-  void authService.seedDefaultAdmin();
 
   // Health endpoint
   app.get('/health', async (_req: Request, res: Response) => {
@@ -159,12 +160,28 @@ export function createApp() {
         return res.status(400).json({ error: 'lat and lng must be valid numbers' });
       }
 
-      const drivers = await geoService.getNearbyDrivers(
+      const rawDrivers = await geoService.getNearbyDrivers(
         lat,
         lng,
         radiusKm,
         vehicleClass,
         includeBusy
+      );
+      const drivers = await Promise.all(
+        rawDrivers.map(async (d) => {
+          const profile = await authService.getUserById(d.driverId).catch(() => null);
+          return {
+            ...d,
+            ...(profile
+              ? {
+                  name: profile.name,
+                  phone: profile.phone,
+                  ...(profile.vehicleNumber ? { vehicleNumber: profile.vehicleNumber } : {}),
+                  ...(profile.vehiclePhoto ? { vehiclePhoto: profile.vehiclePhoto } : {}),
+                }
+              : {}),
+          };
+        })
       );
       return res.status(200).json({
         count: drivers.length,

@@ -1,5 +1,5 @@
 import { WS_BASE_URL } from './config';
-import { NearbyDriver, RideStatus, VehicleClass } from './types';
+import { DriverInfo, NearbyDriver, RideStatus, VehicleClass } from './types';
 
 export type WsStatus = 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING';
 
@@ -33,12 +33,14 @@ export type RiderWsMessage =
       type: 'RIDE_ACCEPTED';
       rideId: string;
       driverId: string;
+      driverInfo?: DriverInfo | null;
       status: RideStatus;
     }
   | {
       type: 'RIDE_STATUS_UPDATE';
       rideId: string;
       driverId?: string;
+      driverInfo?: DriverInfo | null;
       status: RideStatus;
     }
   | { type: 'PONG'; timestamp: number }

@@ -29,6 +29,14 @@ export interface RideStatusBroadcast {
   type: 'RIDE_ACCEPTED' | 'RIDE_STATUS_UPDATE';
   rideId: string;
   driverId?: string;
+  driverInfo?: {
+    id: string;
+    name: string;
+    phone: string;
+    vehicleClass?: string;
+    vehicleNumber?: string;
+    vehiclePhoto?: string;
+  } | null;
   status: string;
   timestamp: number;
 }

@@ -10,7 +10,7 @@ export interface AuthUser {
   id: string;
   name: string;
   phone: string;
-  email: string;
+  email?: string;
   role: AuthRole;
   createdAt: number;
 }
@@ -20,8 +20,30 @@ export interface AuthResponse {
   user: AuthUser;
 }
 
+export interface OtpRequestResponse {
+  ok: true;
+  phone: string;
+  role: 'RIDER' | 'DRIVER';
+  expiresInSeconds: number;
+  isNewUser: boolean;
+  devOtp?: string;
+}
+
+export interface DriverInfo {
+  id: string;
+  name: string;
+  phone: string;
+  vehicleClass?: VehicleClass;
+  vehicleNumber?: string;
+  vehiclePhoto?: string;
+}
+
 export interface NearbyDriver {
   driverId: string;
+  name?: string;
+  phone?: string;
+  vehicleNumber?: string;
+  vehiclePhoto?: string;
   lat: number;
   lng: number;
   bearing: number;
@@ -59,6 +81,7 @@ export interface Ride {
   id: string;
   riderId: string;
   driverId?: string | null;
+  driverInfo?: DriverInfo | null;
   status: RideStatus;
   pickupAddress: string;
   pickupLocation: Coordinate;

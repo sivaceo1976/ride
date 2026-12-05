@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL } from './config';
-import { ActiveRide, AuthResponse, AuthUser, VehicleClass } from './types';
+import { ActiveRide, AuthResponse, AuthUser, OtpRequestResponse, VehicleClass } from './types';
 
 export const DRIVER_TOKEN_KEY = 'veloce_driver_token';
 export const DRIVER_USER_KEY = 'veloce_driver_user';
@@ -34,13 +34,38 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const driverApi = {
+  async requestOtp(phone: string): Promise<OtpRequestResponse> {
+    return requestJson<OtpRequestResponse>('/api/v1/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ phone, role: 'DRIVER' }),
+    });
+  },
+
+  async verifyOtp(payload: {
+    phone: string;
+    otp: string;
+    name?: string;
+    vehicleClass?: VehicleClass;
+    vehicleNumber?: string;
+    vehiclePhoto?: string;
+  }): Promise<AuthResponse> {
+    return requestJson<AuthResponse>('/api/v1/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        role: 'DRIVER',
+      }),
+    });
+  },
+
   async registerDriver(payload: {
     name: string;
     phone: string;
-    email: string;
-    password: string;
+    email?: string;
+    password?: string;
     vehicleClass: VehicleClass;
     vehicleNumber: string;
+    vehiclePhoto?: string;
   }): Promise<AuthResponse> {
     return requestJson<AuthResponse>('/api/v1/auth/register', {
       method: 'POST',

@@ -10,16 +10,26 @@ export interface AuthUser {
   id: string;
   name: string;
   phone: string;
-  email: string;
+  email?: string;
   role: AuthRole;
   vehicleClass?: VehicleClass;
   vehicleNumber?: string;
+  vehiclePhoto?: string;
   createdAt: number;
 }
 
 export interface AuthResponse {
   token: string;
   user: AuthUser;
+}
+
+export interface OtpRequestResponse {
+  ok: true;
+  phone: string;
+  role: 'RIDER' | 'DRIVER';
+  expiresInSeconds: number;
+  isNewUser: boolean;
+  devOtp?: string;
 }
 
 export interface RideOffer {

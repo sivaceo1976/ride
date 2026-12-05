@@ -1,11 +1,13 @@
 import {
   RideStatus,
   Ride,
+  DriverInfo,
   CreateRideRequestDto,
   FareBreakdown,
   canTransitionRide,
   Coordinate,
 } from './types.js';
+import type { AuthService } from '../auth/auth.service.js';
 import { VehicleClass } from '../vehicles/types.js';
 import { calculateHaversineDistanceKm, getH3KRing, latLngToH3Cell } from '../../utils/geo.js';
 import { generatePickupOtp, verifyPickupOtp } from '../../utils/otp.js';
@@ -56,8 +58,23 @@ export class RideService {
     private dispatchEngine: DispatchEngine,
     private dbClient?: DbQueryRunner,
     private pricingService?: PricingService,
-    private surgeAgent?: DynamicSurgeAgent
+    private surgeAgent?: DynamicSurgeAgent,
+    private authService?: AuthService
   ) {}
+
+  private async resolveDriverInfo(driverId?: string | null): Promise<DriverInfo | null> {
+    if (!driverId || !this.authService) return null;
+    const profile = await this.authService.getUserById(driverId).catch(() => null);
+    if (!profile) return null;
+    return {
+      id: profile.id,
+      name: profile.name,
+      phone: profile.phone,
+      ...(profile.vehicleClass ? { vehicleClass: profile.vehicleClass } : {}),
+      ...(profile.vehicleNumber ? { vehicleNumber: profile.vehicleNumber } : {}),
+      ...(profile.vehiclePhoto ? { vehiclePhoto: profile.vehiclePhoto } : {}),
+    };
+  }
 
   /**
    * Calculates upfront fare breakdown based on vehicle class, distance, and duration.
@@ -232,6 +249,7 @@ export class RideService {
 
         const now = new Date();
         ride.driverId = driverId;
+        ride.driverInfo = await this.resolveDriverInfo(driverId);
         ride.status = RideStatus.ACCEPTED;
         ride.acceptedAt = now;
         ride.updatedAt = now;
@@ -260,6 +278,7 @@ export class RideService {
           type: 'RIDE_ACCEPTED',
           rideId,
           driverId,
+          ...(ride.driverInfo ? { driverInfo: ride.driverInfo } : {}),
           status: RideStatus.ACCEPTED,
           timestamp: now.getTime(),
         });
@@ -540,18 +559,26 @@ export class RideService {
 
         if (res.rows && res.rows.length > 0) {
           const row = res.rows[0];
-          return {
+          const ride: Ride = {
             ...row,
             pickupLocation: { lat: row.pickupGeo.coordinates[1], lng: row.pickupGeo.coordinates[0] },
             dropoffLocation: { lat: row.dropoffGeo.coordinates[1], lng: row.dropoffGeo.coordinates[0] },
           };
+          if (ride.driverId && !ride.driverInfo) {
+            ride.driverInfo = await this.resolveDriverInfo(ride.driverId);
+          }
+          return ride;
         }
       } catch {
         // Fallback to inMemory store below
       }
     }
 
-    return this.inMemoryRides.get(rideId) || null;
+    const memRide = this.inMemoryRides.get(rideId) || null;
+    if (memRide && memRide.driverId && !memRide.driverInfo) {
+      memRide.driverInfo = await this.resolveDriverInfo(memRide.driverId);
+    }
+    return memRide;
   }
 
   /**

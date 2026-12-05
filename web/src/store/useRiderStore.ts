@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   Coordinate,
+  DriverInfo,
   LiveDriverMarker,
   PricingEstimate,
   Ride,
@@ -50,7 +51,7 @@ interface RiderStoreState {
   seedNearbyDrivers: (drivers: LiveDriverMarker[]) => void;
 
   setActiveRide: (ride: Ride | null) => void;
-  updateRideStatus: (status: RideStatus, driverId?: string) => void;
+  updateRideStatus: (status: RideStatus, driverId?: string, driverInfo?: DriverInfo | null) => void;
   updateAssignedDriverTelemetry: (data: {
     lat: number;
     lng: number;
@@ -128,7 +129,7 @@ export const useRiderStore = create<RiderStoreState>((set) => ({
 
   setActiveRide: (activeRide) => set({ activeRide }),
 
-  updateRideStatus: (status, driverId) =>
+  updateRideStatus: (status, driverId, driverInfo) =>
     set((state) => {
       if (!state.activeRide) return state;
       return {
@@ -136,6 +137,7 @@ export const useRiderStore = create<RiderStoreState>((set) => ({
           ...state.activeRide,
           status,
           ...(driverId ? { driverId } : {}),
+          ...(driverInfo ? { driverInfo } : {}),
         },
       };
     }),

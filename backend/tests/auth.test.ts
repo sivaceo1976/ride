@@ -149,7 +149,7 @@ describe('Auth Module (JWT + Redis Persistence)', () => {
     expect(admin.role).toBe('ADMIN');
 
     const adminLogin = await authService.login({
-      email: admin.email,
+      email: admin.email || 'admin@veloce.ai',
       password: process.env.ADMIN_PASSWORD || 'admin123',
     });
     expect(adminLogin.user.role).toBe('ADMIN');
@@ -342,5 +342,104 @@ describe('Driver Reject Endpoint with optionalJwt (createRideRouter)', () => {
       rideId: '22222222-2222-4222-8222-222222222222',
       driverId: driverAuth.user.id,
     });
+  });
+});
+
+describe('Phone + OTP Auth & Driver Vehicle Photo/Number', () => {
+  let redis: InMemoryRedisClient;
+  let authService: AuthService;
+  let controller: AuthController;
+
+  beforeEach(() => {
+    redis = new InMemoryRedisClient();
+    authService = new AuthService(redis, { jwtSecret: 'otp-test-secret' });
+    controller = new AuthController(authService);
+  });
+
+  it('normalizes 10-digit Indian phone numbers, issues 6-digit devOtp, and registers/logs in a RIDER', async () => {
+    const reqOtpRes = createMockRes();
+    await controller.requestOtp(
+      { body: { phone: '9876543210', role: 'RIDER' } } as any,
+      reqOtpRes
+    );
+    expect(reqOtpRes.statusCode).toBe(200);
+    expect(reqOtpRes.body.ok).toBe(true);
+    expect(reqOtpRes.body.phone).toBe('+919876543210');
+    expect(reqOtpRes.body.devOtp).toMatch(/^\d{6}$/);
+    expect(reqOtpRes.body.isNewUser).toBe(true);
+
+    // Wrong OTP rejected
+    const badRes = createMockRes();
+    await controller.verifyOtp(
+      { body: { phone: '9876543210', otp: '999999', role: 'RIDER' } } as any,
+      badRes
+    );
+    expect(badRes.statusCode).toBe(401);
+
+    // Verify with devOtp and Rider name
+    const verifyRes = createMockRes();
+    await controller.verifyOtp(
+      {
+        body: {
+          phone: '+91 98765 43210',
+          otp: reqOtpRes.body.devOtp,
+          role: 'RIDER',
+          name: 'Priya Sharma',
+        },
+      } as any,
+      verifyRes
+    );
+    expect(verifyRes.statusCode).toBe(200);
+    expect(verifyRes.body.token).toBeTruthy();
+    expect(verifyRes.body.user.name).toBe('Priya Sharma');
+    expect(verifyRes.body.user.phone).toBe('+919876543210');
+    expect(verifyRes.body.user.role).toBe('RIDER');
+
+    // Subsequent login with test OTP "123456" returns same existing rider profile
+    const reloginRes = createMockRes();
+    await controller.verifyOtp(
+      { body: { phone: '9876543210', otp: '123456', role: 'RIDER' } } as any,
+      reloginRes
+    );
+    expect(reloginRes.statusCode).toBe(200);
+    expect(reloginRes.body.user.id).toBe(verifyRes.body.user.id);
+    expect(reloginRes.body.user.name).toBe('Priya Sharma');
+  });
+
+  it('registers a DRIVER via OTP with uppercased vehicleNumber and base64 vehiclePhoto', async () => {
+    const reqOtpRes = createMockRes();
+    await controller.requestOtp(
+      { body: { phone: '+91 91234 56789', role: 'DRIVER' } } as any,
+      reqOtpRes
+    );
+    expect(reqOtpRes.statusCode).toBe(200);
+
+    const samplePhoto = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+    const verifyRes = createMockRes();
+    await controller.verifyOtp(
+      {
+        body: {
+          phone: '9123456789',
+          otp: reqOtpRes.body.devOtp,
+          role: 'DRIVER',
+          name: 'Karthik Raja',
+          vehicleClass: 'SEDAN',
+          vehicleNumber: ' tn   29 ab 1234 ',
+          vehiclePhoto: samplePhoto,
+        },
+      } as any,
+      verifyRes
+    );
+
+    expect(verifyRes.statusCode).toBe(200);
+    expect(verifyRes.body.user.role).toBe('DRIVER');
+    expect(verifyRes.body.user.name).toBe('Karthik Raja');
+    expect(verifyRes.body.user.phone).toBe('+919123456789');
+    expect(verifyRes.body.user.vehicleNumber).toBe('TN 29 AB 1234');
+    expect(verifyRes.body.user.vehiclePhoto).toBe(samplePhoto);
+
+    const fetched = await authService.getUserById(verifyRes.body.user.id);
+    expect(fetched?.vehicleNumber).toBe('TN 29 AB 1234');
+    expect(fetched?.vehiclePhoto).toBe(samplePhoto);
   });
 });

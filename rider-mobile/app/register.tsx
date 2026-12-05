@@ -4,180 +4,254 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Link, useRouter } from 'expo-router';
-import { useAuth } from '../src/context/AuthContext';
 import { ApiError, riderApi } from '../src/lib/api';
+import { formatIndianPhoneInput, NV_COLORS } from '../src/lib/theme';
 
 export default function RiderRegisterScreen() {
   const router = useRouter();
-  const { setAuth } = useAuth();
+  const insets = useSafeAreaInsets();
+
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const handleRegister = async () => {
+  const handleRegisterSendOtp = async () => {
     setError(null);
-    if (name.trim().length < 2 || phone.trim().length < 7 || !email.trim() || password.length < 6) {
-      setError('Please complete all fields (password min 6 chars).');
+    if (name.trim().length < 2) {
+      setError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    const digits = phoneInput.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setError('Please enter a valid 10-digit mobile number.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await riderApi.registerRider({
-        name: name.trim(),
-        phone: phone.trim(),
-        email: email.trim().toLowerCase(),
-        password,
+      const normalized = formatIndianPhoneInput(phoneInput);
+      const res = await riderApi.requestOtp(normalized);
+      router.push({
+        pathname: '/otp',
+        params: {
+          phone: res.phone,
+          name: name.trim(),
+          devOtp: res.devOtp || '',
+          mode: 'register',
+        },
       });
-      await setAuth(res.token, res.user);
-      router.replace('/');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to reach backend server');
+      setError(err instanceof ApiError ? err.message : 'Unable to send OTP.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.root}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}
       >
-        <ScrollView contentContainerStyle={styles.container}>
-          <View style={styles.header}>
-            <Text style={styles.brand}>RIDER ACCOUNT</Text>
-            <Text style={styles.title}>Create Rider Account</Text>
-            <Text style={styles.subtitle}>Sign up to book rides and track live drivers.</Text>
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingTop: Math.max(insets.top, 16) + 8,
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Top Back Nav */}
+          <View style={styles.topNav}>
+            <Pressable style={styles.backBtn} onPress={() => router.back()}>
+              <Text style={styles.backArrow}>←</Text>
+            </Pressable>
+            <Text style={styles.badgeText}>New Account</Text>
           </View>
 
-          <View style={styles.card}>
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-
-            <Text style={styles.label}>Full Name</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Alex Morgan"
-              placeholderTextColor="#64748b"
-              value={name}
-              onChangeText={setName}
-            />
-
-            <Text style={styles.label}>Phone Number</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="phone-pad"
-              placeholder="+91 98765 43210"
-              placeholderTextColor="#64748b"
-              value={phone}
-              onChangeText={setPhone}
-            />
-
-            <Text style={styles.label}>Email</Text>
-            <TextInput
-              style={styles.input}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              placeholder="alex@veloce.ai"
-              placeholderTextColor="#64748b"
-              value={email}
-              onChangeText={setEmail}
-            />
-
-            <Text style={styles.label}>Password</Text>
-            <TextInput
-              style={styles.input}
-              secureTextEntry
-              placeholder="At least 6 characters"
-              placeholderTextColor="#64748b"
-              value={password}
-              onChangeText={setPassword}
-            />
-
-            <Pressable
-              style={[styles.button, loading && styles.buttonDisabled]}
-              disabled={loading}
-              onPress={handleRegister}
-            >
-              {loading ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.buttonText}>Create Rider Account</Text>
-              )}
-            </Pressable>
-
-            <View style={styles.footer}>
-              <Text style={styles.footerText}>Already have an account? </Text>
-              <Link href="/login" asChild>
-                <Pressable>
-                  <Text style={styles.link}>Sign In</Text>
-                </Pressable>
-              </Link>
+          <View style={styles.mainBody}>
+            <View style={styles.headerText}>
+              <Text style={styles.title}>Create your rider account</Text>
+              <Text style={styles.subtitle}>
+                Just your name and mobile number to get moving across the city.
+              </Text>
             </View>
+
+            <View style={styles.card}>
+              {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
+
+              <Text style={styles.label}>Full Name</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Arjun Subramanian"
+                placeholderTextColor={NV_COLORS.textDim}
+                value={name}
+                onChangeText={setName}
+              />
+
+              <Text style={styles.label}>Phone Number</Text>
+              <View style={styles.phoneBox}>
+                <View style={styles.prefixBlock}>
+                  <Text style={styles.countryTag}>IN</Text>
+                  <Text style={styles.prefixNum}>+91</Text>
+                </View>
+                <TextInput
+                  style={styles.phoneInput}
+                  keyboardType="phone-pad"
+                  maxLength={14}
+                  placeholder="98401 48290"
+                  placeholderTextColor={NV_COLORS.textDim}
+                  value={phoneInput}
+                  onChangeText={setPhoneInput}
+                />
+              </View>
+
+              <Pressable
+                style={[styles.primaryBtn, loading && styles.btnDisabled]}
+                disabled={loading}
+                onPress={handleRegisterSendOtp}
+              >
+                {loading ? (
+                  <ActivityIndicator color={NV_COLORS.white} />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Register &amp; Send OTP</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={styles.footer}>
+            <Text style={styles.footerText}>Already registered? </Text>
+            <Link href="/login" asChild>
+              <Pressable hitSlop={8}>
+                <Text style={styles.footerLink}>Log in</Text>
+              </Pressable>
+            </Link>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#0a0d14' },
+  root: { flex: 1, backgroundColor: NV_COLORS.surface },
   flex: { flex: 1 },
-  container: { flexGrow: 1, justifyContent: 'center', padding: 20 },
-  header: { marginBottom: 22 },
-  brand: { color: '#818cf8', fontSize: 12, fontWeight: '800', letterSpacing: 1.5, marginBottom: 6 },
-  title: { color: '#f8fafc', fontSize: 26, fontWeight: '700' },
-  subtitle: { color: '#94a3b8', fontSize: 14, marginTop: 4 },
-  card: {
-    backgroundColor: '#111827',
-    borderRadius: 18,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: '#1e293b',
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    gap: 24,
   },
-  error: {
-    backgroundColor: 'rgba(244,63,94,0.12)',
-    borderColor: 'rgba(244,63,94,0.4)',
-    borderWidth: 1,
-    color: '#fda4af',
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 14,
-    fontSize: 13,
-  },
-  label: { color: '#cbd5e1', fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 10 },
-  input: {
-    backgroundColor: '#0a0d14',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: '#f8fafc',
-    fontSize: 15,
-  },
-  button: {
-    backgroundColor: '#4f46e5',
-    borderRadius: 12,
-    paddingVertical: 14,
+  topNav: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 20,
+    justifyContent: 'space-between',
   },
-  buttonDisabled: { opacity: 0.6 },
-  buttonText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
-  footer: { flexDirection: 'row', justifyContent: 'center', marginTop: 18 },
-  footerText: { color: '#94a3b8', fontSize: 13 },
-  link: { color: '#818cf8', fontSize: 13, fontWeight: '700' },
+  backBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: NV_COLORS.surfaceCard,
+    borderWidth: 1,
+    borderColor: NV_COLORS.outlineVariant,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  backArrow: { color: NV_COLORS.white, fontSize: 18, fontWeight: '700' },
+  badgeText: { color: NV_COLORS.tangerine, fontSize: 13, fontWeight: '700' },
+  mainBody: { gap: 20, flex: 1, justifyContent: 'center' },
+  headerText: { gap: 6 },
+  title: { color: NV_COLORS.white, fontSize: 24, fontWeight: '700' },
+  subtitle: { color: NV_COLORS.textMuted, fontSize: 14, lineHeight: 20 },
+  card: {
+    backgroundColor: NV_COLORS.surfaceCard,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: NV_COLORS.outlineVariant,
+    padding: 20,
+    gap: 12,
+  },
+  errorBanner: {
+    backgroundColor: 'rgba(255, 42, 75, 0.14)',
+    borderWidth: 1,
+    borderColor: NV_COLORS.operaRed,
+    color: '#FFC2CC',
+    padding: 12,
+    borderRadius: 12,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  label: { color: NV_COLORS.white, fontSize: 13, fontWeight: '600', marginTop: 4 },
+  input: {
+    minHeight: 52,
+    borderRadius: 14,
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderWidth: 1,
+    borderColor: NV_COLORS.outlineVariant,
+    paddingHorizontal: 16,
+    color: NV_COLORS.white,
+    fontSize: 16,
+  },
+  phoneBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 52,
+    borderRadius: 14,
+    backgroundColor: NV_COLORS.surfaceHigh,
+    borderWidth: 1,
+    borderColor: NV_COLORS.outlineVariant,
+    paddingHorizontal: 14,
+    gap: 10,
+  },
+  prefixBlock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 10,
+    borderRightWidth: 1,
+    borderRightColor: NV_COLORS.outlineVariant,
+  },
+  countryTag: { color: NV_COLORS.tangerine, fontSize: 13, fontWeight: '700' },
+  prefixNum: { color: NV_COLORS.white, fontSize: 14, fontWeight: '700' },
+  phoneInput: {
+    flex: 1,
+    color: NV_COLORS.white,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  primaryBtn: {
+    minHeight: 54,
+    borderRadius: 16,
+    backgroundColor: NV_COLORS.tangerine,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 8,
+    shadowColor: NV_COLORS.tangerine,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    elevation: 8,
+  },
+  btnDisabled: { opacity: 0.6 },
+  primaryBtnText: { color: NV_COLORS.white, fontSize: 16, fontWeight: '700' },
+  footer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  footerText: { color: NV_COLORS.textMuted, fontSize: 14 },
+  footerLink: { color: NV_COLORS.tangerine, fontSize: 15, fontWeight: '700' },
 });

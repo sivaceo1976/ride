@@ -32,6 +32,7 @@ export interface OsmMapViewProps {
   region?: OsmRegion;
   initialRegion?: OsmRegion;
   zoom?: number;
+  recenterNonce?: number;
   markers?: OsmMapMarker[];
   routeCoordinates?: OsmCoordinate[];
   style?: StyleProp<ViewStyle>;
@@ -72,12 +73,12 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
       padding: 0;
       width: 100%;
       height: 100%;
-      background: #0a0d14;
+      background: #07090D;
       overflow: hidden;
     }
     .leaflet-control-attribution {
       font-size: 9px !important;
-      background: rgba(15, 23, 42, 0.72) !important;
+      background: rgba(13, 16, 23, 0.82) !important;
       color: #94a3b8 !important;
     }
     .leaflet-control-attribution a {
@@ -110,9 +111,10 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
         attributionControl: true
       }).setView([${initialLat}, ${initialLng}], ${initialZoom});
 
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        subdomains: 'abcd',
         maxZoom: 19,
-        attribution: '&copy; OpenStreetMap'
+        attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
       }).addTo(map);
 
       var markerLayer = L.layerGroup().addTo(map);
@@ -142,11 +144,11 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
 
       function defaultColor(type) {
         switch (type) {
-          case 'pickup': return '#4f46e5';
-          case 'dropoff': return '#e11d48';
-          case 'driver': return '#10b981';
-          case 'user': return '#38bdf8';
-          default: return '#6366f1';
+          case 'pickup': return '#3B82F6';
+          case 'dropoff': return '#FF6B00';
+          case 'driver': return '#FF6B00';
+          case 'user': return '#3B82F6';
+          default: return '#FF6B00';
         }
       }
 
@@ -157,13 +159,13 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
         if (type === 'user') {
           return L.divIcon({
             className: 'osm-pin-wrapper',
-            iconSize: [26, 26],
-            iconAnchor: [13, 13],
+            iconSize: [28, 28],
+            iconAnchor: [14, 14],
             popupAnchor: [0, -14],
             html:
-              '<svg width="26" height="26" viewBox="0 0 26 26" xmlns="http://www.w3.org/2000/svg">' +
-                '<circle cx="13" cy="13" r="11" fill="' + escapeHtml(color) + '" fill-opacity="0.25" />' +
-                '<circle cx="13" cy="13" r="7" fill="' + escapeHtml(color) + '" stroke="#ffffff" stroke-width="2.5" />' +
+              '<svg width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">' +
+                '<circle cx="14" cy="14" r="12" fill="' + escapeHtml(color) + '" fill-opacity="0.28" />' +
+                '<circle cx="14" cy="14" r="7" fill="' + escapeHtml(color) + '" stroke="#FFFFFF" stroke-width="2.5" />' +
               '</svg>'
           });
         }
@@ -171,20 +173,20 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
         if (type === 'driver') {
           return L.divIcon({
             className: 'osm-pin-wrapper',
-            iconSize: [30, 30],
-            iconAnchor: [15, 15],
-            popupAnchor: [0, -16],
+            iconSize: [34, 34],
+            iconAnchor: [17, 17],
+            popupAnchor: [0, -18],
             html:
-              '<svg width="30" height="30" viewBox="0 0 30 30" xmlns="http://www.w3.org/2000/svg">' +
-                '<circle cx="15" cy="15" r="13" fill="' + escapeHtml(color) + '" stroke="#ffffff" stroke-width="2.5" />' +
-                '<path d="M9 17l1.6-4.5c.3-.9 1.1-1.5 2-1.5h4.8c.9 0 1.7.6 2 1.5L21 17v3.2c0 .4-.3.8-.8.8h-1c-.4 0-.8-.3-.8-.8V19h-6.8v1.2c0 .4-.3.8-.8.8h-1c-.4 0-.8-.3-.8-.8V17zm2.4-2.5h7.2l-.8-2.1h-5.6l-.8 2.1z" fill="#ffffff"/>' +
+              '<svg width="34" height="34" viewBox="0 0 34 34" xmlns="http://www.w3.org/2000/svg">' +
+                '<circle cx="17" cy="17" r="14" fill="' + escapeHtml(color) + '" stroke="#FFFFFF" stroke-width="2.5" />' +
+                '<path d="M11 19l1.6-4.5c.3-.9 1.1-1.5 2-1.5h4.8c.9 0 1.7.6 2 1.5L23 19v3.2c0 .4-.3.8-.8.8h-1c-.4 0-.8-.3-.8-.8V21h-6.8v1.2c0 .4-.3.8-.8.8h-1c-.4 0-.8-.3-.8-.8V19zm2.4-2.5h7.2l-.8-2.1h-5.6l-.8 2.1z" fill="#FFFFFF"/>' +
               '</svg>'
           });
         }
 
         var innerShape = type === 'dropoff'
-          ? '<rect x="10.5" y="9.5" width="7" height="7" rx="1.2" fill="#ffffff" />'
-          : '<circle cx="14" cy="13" r="4" fill="#ffffff" />';
+          ? '<rect x="10.5" y="9.5" width="7" height="7" rx="1.2" fill="#FFFFFF" />'
+          : '<circle cx="14" cy="13" r="4" fill="#FFFFFF" />';
 
         return L.divIcon({
           className: 'osm-pin-wrapper',
@@ -193,7 +195,7 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
           popupAnchor: [0, -34],
           html:
             '<svg width="28" height="38" viewBox="0 0 28 38" xmlns="http://www.w3.org/2000/svg">' +
-              '<path d="M14 1C7.4 1 2 6.4 2 13c0 8.9 10.6 22.4 11.1 23 .5.6 1.4.6 1.9 0C15.4 35.4 26 21.9 26 13 26 6.4 20.6 1 14 1z" fill="' + escapeHtml(color) + '" stroke="#ffffff" stroke-width="2" />' +
+              '<path d="M14 1C7.4 1 2 6.4 2 13c0 8.9 10.6 22.4 11.1 23 .5.6 1.4.6 1.9 0C15.4 35.4 26 21.9 26 13 26 6.4 20.6 1 14 1z" fill="' + escapeHtml(color) + '" stroke="#FFFFFF" stroke-width="2" />' +
               innerShape +
             '</svg>'
         });
@@ -228,7 +230,6 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
       window.__updateOsmMap = function (payload) {
         if (!payload) return;
 
-        // 1. Update markers
         markerLayer.clearLayers();
         var markers = Array.isArray(payload.markers) ? payload.markers : [];
         for (var i = 0; i < markers.length; i++) {
@@ -244,7 +245,6 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
           lm.addTo(markerLayer);
         }
 
-        // 2. Update route polyline
         var route = Array.isArray(payload.routeCoordinates) ? payload.routeCoordinates : [];
         var latLngs = [];
         for (var j = 0; j < route.length; j++) {
@@ -269,16 +269,16 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
         var fittedRoute = false;
         if (latLngs.length >= 2) {
           routeOutline = L.polyline(latLngs, {
-            color: '#ffffff',
-            weight: 7,
-            opacity: 0.75,
+            color: '#FF6B00',
+            weight: 10,
+            opacity: 0.28,
             lineCap: 'round',
             lineJoin: 'round'
           }).addTo(map);
           routeLine = L.polyline(latLngs, {
-            color: '#6366f1',
-            weight: 4,
-            opacity: 0.95,
+            color: '#FF6B00',
+            weight: 4.5,
+            opacity: 0.98,
             lineCap: 'round',
             lineJoin: 'round'
           }).addTo(map);
@@ -286,19 +286,19 @@ function buildLeafletHtml(initialLat: number, initialLng: number, initialZoom: n
           if (routeKey !== lastRouteKey) {
             lastRouteKey = routeKey;
             beginProgrammaticMove();
-            map.fitBounds(routeLine.getBounds(), { padding: [36, 36], maxZoom: 16, animate: false });
+            map.fitBounds(routeLine.getBounds(), { padding: [40, 40], maxZoom: 16, animate: false });
             fittedRoute = true;
           }
         } else {
           lastRouteKey = '';
         }
 
-        // 3. Smoothly pan/zoom center when coordinates change
         if (!fittedRoute && payload.center && typeof payload.center.latitude === 'number' && typeof payload.center.longitude === 'number') {
           var targetLat = payload.center.latitude;
           var targetLng = payload.center.longitude;
           var targetZoom = typeof payload.center.zoom === 'number' ? payload.center.zoom : map.getZoom();
-          var centerKey = targetLat.toFixed(5) + ',' + targetLng.toFixed(5) + ',' + targetZoom;
+          var recenterNonce = payload.recenterNonce || 0;
+          var centerKey = targetLat.toFixed(5) + ',' + targetLng.toFixed(5) + ',' + targetZoom + ',' + recenterNonce;
 
           if (centerKey !== lastCenterKey) {
             lastCenterKey = centerKey;
@@ -324,6 +324,7 @@ export default function OsmMapView({
   region,
   initialRegion,
   zoom,
+  recenterNonce = 0,
   markers = [],
   routeCoordinates = [],
   style,
@@ -336,7 +337,6 @@ export default function OsmMapView({
   const activeRegion = center ?? region ?? initialRegion ?? DEFAULT_CENTER;
   const resolvedZoom = resolveZoom(center ?? region ?? initialRegion, zoom);
 
-  // Capture initial center once so WebView HTML never reloads when coordinates update
   const initialRef = useRef({
     latitude: activeRegion.latitude,
     longitude: activeRegion.longitude,
@@ -363,10 +363,11 @@ export default function OsmMapView({
               zoom: resolveZoom(center ?? region, zoom),
             }
           : undefined,
+      recenterNonce,
       markers,
       routeCoordinates,
     }),
-    [center, region, zoom, markers, routeCoordinates]
+    [center, region, zoom, recenterNonce, markers, routeCoordinates]
   );
 
   const latestPayloadRef = useRef(latestPayload);
@@ -430,11 +431,11 @@ export default function OsmMapView({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0a0d14',
+    backgroundColor: '#07090D',
     overflow: 'hidden',
   },
   webview: {
     flex: 1,
-    backgroundColor: '#0a0d14',
+    backgroundColor: '#07090D',
   },
 });

@@ -5,6 +5,7 @@ import {
   AuthUser,
   Coordinate,
   NearbyDriver,
+  OtpRequestResponse,
   PricingEstimate,
   Ride,
   VehicleClass,
@@ -42,11 +43,32 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const riderApi = {
+  async requestOtp(phone: string): Promise<OtpRequestResponse> {
+    return requestJson<OtpRequestResponse>('/api/v1/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ phone, role: 'RIDER' }),
+    });
+  },
+
+  async verifyOtp(payload: {
+    phone: string;
+    otp: string;
+    name?: string;
+  }): Promise<AuthResponse> {
+    return requestJson<AuthResponse>('/api/v1/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        role: 'RIDER',
+      }),
+    });
+  },
+
   async registerRider(payload: {
     name: string;
     phone: string;
-    email: string;
-    password: string;
+    email?: string;
+    password?: string;
   }): Promise<AuthResponse> {
     return requestJson<AuthResponse>('/api/v1/auth/register', {
       method: 'POST',

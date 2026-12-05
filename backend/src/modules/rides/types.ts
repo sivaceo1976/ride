@@ -48,10 +48,22 @@ export const CreateRideRequestSchema = z.object({
   vehicleClass: z.enum(['BIKE', 'SEDAN', 'SUV']).default('SEDAN'),
 });
 
+export const DriverInfoSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  phone: z.string(),
+  vehicleClass: z.enum(['BIKE', 'SEDAN', 'SUV']).optional(),
+  vehicleNumber: z.string().optional(),
+  vehiclePhoto: z.string().optional(),
+});
+
+export type DriverInfo = z.infer<typeof DriverInfoSchema>;
+
 export const RideSchema = z.object({
   id: z.string().uuid(),
   riderId: z.string().uuid(),
   driverId: z.string().uuid().nullable().optional(),
+  driverInfo: DriverInfoSchema.nullable().optional(),
   status: RideStatusSchema.default(RideStatus.REQUESTED),
   pickupAddress: z.string(),
   pickupLocation: CoordinateSchema,
