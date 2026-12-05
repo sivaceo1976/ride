@@ -31,12 +31,7 @@
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION"
       ],
-      "package": "com.anonymous.drivermobile",
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyDummyKeyForOpenStreetMapTiles123456"
-        }
-      }
+      "package": "com.anonymous.drivermobile"
     },
     "web": {
       "favicon": "./assets/favicon.png"

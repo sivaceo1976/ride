@@ -27,12 +27,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.anonymous.ridermobile",
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyDummyKeyForOpenStreetMapTiles123456"
-        }
-      }
+      "package": "com.anonymous.ridermobile"
     },
     "web": {
       "favicon": "./assets/favicon.png"

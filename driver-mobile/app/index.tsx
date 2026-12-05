@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -10,9 +10,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import MapView, { Marker, UrlTile } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
+import OsmMapView, { OsmCoordinate, OsmMapMarker } from '../components/OsmMapView';
 import { useAuth } from '../src/context/AuthContext';
 import { ApiError, driverApi } from '../src/lib/api';
 import { CORRIDOR_HUBS } from '../src/lib/config';
@@ -37,8 +37,11 @@ export default function DriverConsoleScreen() {
   const [busy, setBusy] = useState(false);
   const [sessionTrips, setSessionTrips] = useState(0);
   const [sessionEarnings, setSessionEarnings] = useState(0);
+  const [routeCoordinates, setRouteCoordinates] = useState<OsmCoordinate[]>([]);
 
   const wsRef = useRef<DriverWebSocketClient | null>(null);
+  const driverCoordRef = useRef(driverCoord);
+  driverCoordRef.current = driverCoord;
 
   useEffect(() => {
     if (isHydrated && (!token || !user)) {
@@ -128,6 +131,85 @@ export default function DriverConsoleScreen() {
     }, 250);
     return () => clearInterval(timer);
   }, [pendingOffer]);
+
+  // Fetch OSRM route polyline for active ride legs
+  useEffect(() => {
+    if (!activeRide) {
+      setRouteCoordinates([]);
+      return;
+    }
+
+    const start =
+      activeRide.status === 'ACCEPTED'
+        ? driverCoordRef.current
+        : activeRide.pickupLocation;
+    const end =
+      activeRide.status === 'ACCEPTED'
+        ? activeRide.pickupLocation
+        : activeRide.dropoffLocation;
+
+    const fallback: OsmCoordinate[] = [
+      { latitude: start.lat, longitude: start.lng },
+      { latitude: end.lat, longitude: end.lng },
+    ];
+
+    const controller = new AbortController();
+    const url = `https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`;
+
+    fetch(url, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`OSRM ${res.status}`))))
+      .then((data: { routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }> }) => {
+        const coords = data.routes?.[0]?.geometry?.coordinates;
+        if (coords && coords.length >= 2) {
+          setRouteCoordinates(coords.map(([lng, lat]) => ({ latitude: lat, longitude: lng })));
+        } else {
+          setRouteCoordinates(fallback);
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setRouteCoordinates(fallback);
+        }
+      });
+
+    return () => controller.abort();
+  }, [activeRide?.id, activeRide?.status]);
+
+  const mapMarkers = useMemo<OsmMapMarker[]>(() => {
+    const list: OsmMapMarker[] = [
+      {
+        id: 'driver-self',
+        latitude: driverCoord.lat,
+        longitude: driverCoord.lng,
+        title: 'You',
+        type: 'user',
+        color: isOnline ? '#10b981' : '#64748b',
+      },
+    ];
+    if (activeRide) {
+      list.push(
+        {
+          id: 'pickup',
+          latitude: activeRide.pickupLocation.lat,
+          longitude: activeRide.pickupLocation.lng,
+          title: 'Pickup',
+          description: activeRide.pickupAddress,
+          type: 'pickup',
+          color: '#4f46e5',
+        },
+        {
+          id: 'dropoff',
+          latitude: activeRide.dropoffLocation.lat,
+          longitude: activeRide.dropoffLocation.lng,
+          title: 'Dropoff',
+          description: activeRide.dropoffAddress,
+          type: 'dropoff',
+          color: '#e11d48',
+        }
+      );
+    }
+    return list;
+  }, [driverCoord.lat, driverCoord.lng, isOnline, activeRide]);
 
   const toggleDuty = () => {
     if (!user) return;
@@ -262,47 +344,16 @@ export default function DriverConsoleScreen() {
 
       {/* Map */}
       <View style={styles.mapContainer}>
-        <MapView
+        <OsmMapView
           style={styles.map}
-          mapType="none"
-          region={{
+          center={{
             latitude: driverCoord.lat,
             longitude: driverCoord.lng,
-            latitudeDelta: 0.04,
-            longitudeDelta: 0.04,
+            zoom: 14,
           }}
-        >
-          <UrlTile
-            urlTemplate="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            maximumZ={19}
-            flipY={false}
-          />
-          <Marker
-            coordinate={{ latitude: driverCoord.lat, longitude: driverCoord.lng }}
-            title="You"
-            pinColor={isOnline ? '#10b981' : '#64748b'}
-          />
-          {activeRide && (
-            <>
-              <Marker
-                coordinate={{
-                  latitude: activeRide.pickupLocation.lat,
-                  longitude: activeRide.pickupLocation.lng,
-                }}
-                title="Pickup"
-                pinColor="#4f46e5"
-              />
-              <Marker
-                coordinate={{
-                  latitude: activeRide.dropoffLocation.lat,
-                  longitude: activeRide.dropoffLocation.lng,
-                }}
-                title="Dropoff"
-                pinColor="#e11d48"
-              />
-            </>
-          )}
-        </MapView>
+          markers={mapMarkers}
+          routeCoordinates={routeCoordinates}
+        />
       </View>
 
       {/* Bottom Controls */}

@@ -45,25 +45,14 @@ jobs:
 
             npm install --legacy-peer-deps
 
-            # Ensure android.package and android.config.googleMaps.apiKey exist so expo prebuild
-            # never prompts in CI and AndroidManifest.xml includes com.google.android.geo.API_KEY
+            # Ensure android.package exists so expo prebuild never prompts in non-interactive CI
             node -e '
               const fs = require("fs");
               const cfg = JSON.parse(fs.readFileSync("app.json", "utf8"));
               cfg.expo = cfg.expo || {};
               cfg.expo.android = cfg.expo.android || {};
-              cfg.expo.android.config = cfg.expo.android.config || {};
-              cfg.expo.android.config.googleMaps = cfg.expo.android.config.googleMaps || {};
-              let changed = false;
               if (!cfg.expo.android.package) {
                 cfg.expo.android.package = process.argv[1];
-                changed = true;
-              }
-              if (!cfg.expo.android.config.googleMaps.apiKey) {
-                cfg.expo.android.config.googleMaps.apiKey = "AIzaSyDummyKeyForOpenStreetMapTiles123456";
-                changed = true;
-              }
-              if (changed) {
                 fs.writeFileSync("app.json", JSON.stringify(cfg, null, 2) + "\n");
               }
             ' "${default_pkg}"

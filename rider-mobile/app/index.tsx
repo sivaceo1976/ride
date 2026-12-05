@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -8,9 +8,9 @@ import {
   Text,
   View,
 } from 'react-native';
-import MapView, { Marker, UrlTile } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
+import OsmMapView, { OsmCoordinate, OsmMapMarker } from '../components/OsmMapView';
 import { useAuth } from '../src/context/AuthContext';
 import { ApiError, riderApi } from '../src/lib/api';
 import { CORRIDOR_PRESETS, MARANDAHALLI_CENTER } from '../src/lib/config';
@@ -37,6 +37,7 @@ export default function RiderHomeScreen() {
   const [assignedDriverCoord, setAssignedDriverCoord] = useState<Coordinate | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [routeCoordinates, setRouteCoordinates] = useState<OsmCoordinate[]>([]);
 
   const wsRef = useRef<RiderWebSocketClient | null>(null);
 
@@ -144,6 +145,89 @@ export default function RiderHomeScreen() {
       .catch(() => {});
   }, [user, pickup.location.lat, pickup.location.lng, dropoff.location.lat, dropoff.location.lng, vehicleClass]);
 
+  // Fetch OSRM driving route between pickup and dropoff
+  useEffect(() => {
+    if (!user) return;
+    const start = activeRide ? activeRide.pickupLocation : pickup.location;
+    const end = activeRide ? activeRide.dropoffLocation : dropoff.location;
+    const fallback: OsmCoordinate[] = [
+      { latitude: start.lat, longitude: start.lng },
+      { latitude: end.lat, longitude: end.lng },
+    ];
+
+    const controller = new AbortController();
+    const url = `https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=full&geometries=geojson`;
+
+    fetch(url, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`OSRM ${res.status}`))))
+      .then((data: { routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }> }) => {
+        const coords = data.routes?.[0]?.geometry?.coordinates;
+        if (coords && coords.length >= 2) {
+          setRouteCoordinates(coords.map(([lng, lat]) => ({ latitude: lat, longitude: lng })));
+        } else {
+          setRouteCoordinates(fallback);
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setRouteCoordinates(fallback);
+        }
+      });
+
+    return () => controller.abort();
+  }, [
+    user,
+    activeRide?.id,
+    pickup.location.lat,
+    pickup.location.lng,
+    dropoff.location.lat,
+    dropoff.location.lng,
+  ]);
+
+  const mapMarkers = useMemo<OsmMapMarker[]>(() => {
+    const list: OsmMapMarker[] = [
+      {
+        id: 'pickup',
+        latitude: pickup.location.lat,
+        longitude: pickup.location.lng,
+        title: 'Pickup',
+        description: pickup.address,
+        type: 'pickup',
+        color: '#4f46e5',
+      },
+      {
+        id: 'dropoff',
+        latitude: dropoff.location.lat,
+        longitude: dropoff.location.lng,
+        title: 'Dropoff',
+        description: dropoff.address,
+        type: 'dropoff',
+        color: '#e11d48',
+      },
+      ...Object.values(drivers).map((d) => ({
+        id: `driver-${d.driverId}`,
+        latitude: d.lat,
+        longitude: d.lng,
+        title: `${d.vehicleClass} Driver`,
+        type: 'driver' as const,
+        color: '#10b981',
+      })),
+    ];
+
+    if (assignedDriverCoord) {
+      list.push({
+        id: 'assigned-driver',
+        latitude: assignedDriverCoord.lat,
+        longitude: assignedDriverCoord.lng,
+        title: 'Your Driver',
+        type: 'driver',
+        color: '#f59e0b',
+      });
+    }
+
+    return list;
+  }, [pickup, dropoff, drivers, assignedDriverCoord]);
+
   const handleRequestRide = async () => {
     setError(null);
     setBusy(true);
@@ -210,53 +294,28 @@ export default function RiderHomeScreen() {
 
       {/* Map */}
       <View style={styles.mapContainer}>
-        <MapView
+        <OsmMapView
           style={styles.map}
-          mapType="none"
           initialRegion={MARANDAHALLI_CENTER}
-          region={{
+          center={{
             latitude: pickup.location.lat,
             longitude: pickup.location.lng,
-            latitudeDelta: 0.06,
-            longitudeDelta: 0.06,
+            zoom: 13,
           }}
-        >
-          <UrlTile
-            urlTemplate="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            maximumZ={19}
-            flipY={false}
-          />
-          <Marker
-            coordinate={{ latitude: pickup.location.lat, longitude: pickup.location.lng }}
-            title="Pickup"
-            description={pickup.address}
-            pinColor="#4f46e5"
-          />
-          <Marker
-            coordinate={{ latitude: dropoff.location.lat, longitude: dropoff.location.lng }}
-            title="Dropoff"
-            description={dropoff.address}
-            pinColor="#e11d48"
-          />
-          {Object.values(drivers).map((d) => (
-            <Marker
-              key={d.driverId}
-              coordinate={{ latitude: d.lat, longitude: d.lng }}
-              title={`${d.vehicleClass} Driver`}
-              pinColor="#10b981"
-            />
-          ))}
-          {assignedDriverCoord && (
-            <Marker
-              coordinate={{
-                latitude: assignedDriverCoord.lat,
-                longitude: assignedDriverCoord.lng,
-              }}
-              title="Your Driver"
-              pinColor="#f59e0b"
-            />
-          )}
-        </MapView>
+          markers={mapMarkers}
+          routeCoordinates={routeCoordinates}
+          onMapPress={
+            !activeRide
+              ? ({ latitude, longitude }) => {
+                  setPickup({
+                    name: 'Pinned Location',
+                    address: `Pinned (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`,
+                    location: { lat: latitude, lng: longitude },
+                  });
+                }
+              : undefined
+          }
+        />
       </View>
 
       {/* Bottom Sheet */}
