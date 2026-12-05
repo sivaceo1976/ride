@@ -36,8 +36,9 @@ export const RiderSubscribeNearbySchema = z.object({
   type: z.literal('SUBSCRIBE_NEARBY'),
   lat: z.number().min(-90.0).max(90.0),
   lng: z.number().min(-180.0).max(180.0),
-  radiusKm: z.number().min(0.1).max(50.0).default(5.0),
+  radiusKm: z.number().min(0.1).max(100.0).default(15.0),
   vehicleClass: VehicleClassSchema.optional(),
+  includeBusy: z.boolean().optional(),
 });
 
 export const RiderTrackTripSchema = z.object({

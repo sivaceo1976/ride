@@ -1,4 +1,4 @@
-import { SafetyAlert, VehicleClass } from './schemas';
+import { LiveDriverMarker, SafetyAlert, VehicleClass } from './schemas';
 
 const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:4000';
 
@@ -6,11 +6,15 @@ export type WsConnectionStatus = 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | '
 
 export type RiderWsIncomingMessage =
   | {
+      type: 'NEARBY_DRIVERS';
+      drivers: LiveDriverMarker[];
+    }
+  | {
       type: 'AREA_TELEMETRY';
       h3Cell: string;
       driverId: string;
       vehicleClass: VehicleClass;
-      status?: 'ONLINE' | 'BUSY';
+      status?: 'ONLINE' | 'BUSY' | 'OFFLINE';
       rideId?: string;
       lat: number;
       lng: number;
@@ -65,11 +69,18 @@ export class RideWebSocketClient {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private manuallyClosed = false;
   private pendingMessages: string[] = [];
+  private lastNearbySubscription: {
+    lat: number;
+    lng: number;
+    radiusKm: number;
+    vehicleClass?: VehicleClass;
+  } | null = null;
 
   constructor(
     private channel: 'rider' | 'driver',
     private userId: string,
-    private callbacks: WsClientCallbacks
+    private callbacks: WsClientCallbacks,
+    private token?: string | null
   ) {}
 
   connect(): void {
@@ -82,7 +93,8 @@ export class RideWebSocketClient {
     this.callbacks.onStatusChange?.(this.reconnectAttempts > 0 ? 'RECONNECTING' : 'CONNECTING');
 
     const paramKey = this.channel === 'rider' ? 'riderId' : 'driverId';
-    const url = `${WS_BASE_URL}/ws/${this.channel}?${paramKey}=${encodeURIComponent(this.userId)}`;
+    const tokenPart = this.token ? `&token=${encodeURIComponent(this.token)}` : '';
+    const url = `${WS_BASE_URL}/ws/${this.channel}?${paramKey}=${encodeURIComponent(this.userId)}${tokenPart}`;
 
     try {
       this.ws = new WebSocket(url);
@@ -95,29 +107,47 @@ export class RideWebSocketClient {
           const msg = this.pendingMessages.shift();
           if (msg) this.ws.send(msg);
         }
+        if (this.lastNearbySubscription && this.ws?.readyState === WebSocket.OPEN) {
+          const sub = this.lastNearbySubscription;
+          this.ws.send(
+            JSON.stringify({
+              type: 'SUBSCRIBE_NEARBY',
+              lat: sub.lat,
+              lng: sub.lng,
+              radiusKm: sub.radiusKm,
+              ...(sub.vehicleClass ? { vehicleClass: sub.vehicleClass } : {}),
+              includeBusy: sub.radiusKm >= 50,
+            })
+          );
+        }
       };
 
       this.ws.onmessage = (event) => {
         try {
           const parsed = JSON.parse(String(event.data)) as RiderWsIncomingMessage;
+          if (parsed.type === 'ERROR') {
+            console.warn('[RiderWebWS] Server error:', parsed.message);
+          }
           this.callbacks.onMessage?.(parsed);
-        } catch {
-          // Ignore malformed JSON frames
+        } catch (err) {
+          console.warn('[RiderWebWS] Failed to parse frame:', err);
         }
       };
 
-      this.ws.onclose = () => {
+      this.ws.onclose = (event) => {
         this.stopHeartbeat();
         this.callbacks.onStatusChange?.('DISCONNECTED');
         if (!this.manuallyClosed) {
+          console.warn(`[RiderWebWS] Socket closed (code=${event.code}, reason=${event.reason || 'none'}). Reconnecting...`);
           this.scheduleReconnect();
         }
       };
 
-      this.ws.onerror = () => {
-        // Error triggers onclose which handles backoff reconnect
+      this.ws.onerror = (event) => {
+        console.error('[RiderWebWS] WebSocket error:', event);
       };
-    } catch {
+    } catch (err) {
+      console.error('[RiderWebWS] Failed to create WebSocket:', err);
       this.callbacks.onStatusChange?.('DISCONNECTED');
       if (!this.manuallyClosed) {
         this.scheduleReconnect();
@@ -162,14 +192,20 @@ export class RideWebSocketClient {
     }
   }
 
-  subscribeNearby(lat: number, lng: number, radiusKm = 5, vehicleClass?: VehicleClass): void {
-    this.send({
-      type: 'SUBSCRIBE_NEARBY',
-      lat,
-      lng,
-      radiusKm,
-      ...(vehicleClass ? { vehicleClass } : {}),
-    });
+  subscribeNearby(lat: number, lng: number, radiusKm = 25, vehicleClass?: VehicleClass): void {
+    this.lastNearbySubscription = { lat, lng, radiusKm, vehicleClass };
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: 'SUBSCRIBE_NEARBY',
+          lat,
+          lng,
+          radiusKm,
+          ...(vehicleClass ? { vehicleClass } : {}),
+          includeBusy: radiusKm >= 50,
+        })
+      );
+    }
   }
 
   trackTrip(rideId: string, driverId?: string): void {
@@ -190,6 +226,8 @@ export class RideWebSocketClient {
   disconnect(): void {
     this.manuallyClosed = true;
     this.stopHeartbeat();
+    this.pendingMessages = [];
+    this.lastNearbySubscription = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

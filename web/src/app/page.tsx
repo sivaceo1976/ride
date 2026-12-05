@@ -36,6 +36,7 @@ export default function RiderBookingPage() {
 
     setWsStatus,
     upsertNearbyDriver,
+    removeNearbyDriver,
     seedNearbyDrivers,
     updateRideStatus,
     updateAssignedDriverTelemetry,
@@ -45,8 +46,10 @@ export default function RiderBookingPage() {
   const [backendReachable, setBackendReachable] = useState(false);
   const [pinMode, setPinMode] = useState<'pickup' | 'dropoff'>('pickup');
   const [isReverseGeocoding, setIsReverseGeocoding] = useState(false);
+  const [searchCenter, setSearchCenter] = useState<Coordinate>(pickupLocation);
   const wsClientRef = useRef<RideWebSocketClient | null>(null);
   const reverseGeoAbortRef = useRef<AbortController | null>(null);
+  const userMovedPickupRef = useRef(false);
 
   useEffect(() => {
     if (isHydrated && (!token || !user)) {
@@ -84,8 +87,49 @@ export default function RiderBookingPage() {
     };
   }, []);
 
+  // Center Rider web map & pickup on the user's actual browser GPS location on mount
+  useEffect(() => {
+    if (!isHydrated || !token || !user) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+    let cancelled = false;
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        if (cancelled || userMovedPickupRef.current) return;
+        const gpsCoord: Coordinate = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        };
+        setSearchCenter(gpsCoord);
+        setPickup(`GPS (${gpsCoord.lat.toFixed(4)}, ${gpsCoord.lng.toFixed(4)})`, gpsCoord);
+        try {
+          const address = await reverseGeocodeNominatim(gpsCoord);
+          if (!cancelled && !userMovedPickupRef.current) {
+            setPickup(address, gpsCoord);
+          }
+        } catch {
+          // Keep coordinate label fallback if reverse geocoding fails
+        }
+      },
+      (err) => {
+        console.warn('[RiderWeb] Geolocation unavailable, using current center:', err.message);
+      },
+      { enableHighAccuracy: false, timeout: 8000 }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, token, user, setPickup]);
+
+  // Keep searchCenter synced when pickup changes
+  useEffect(() => {
+    setSearchCenter(pickupLocation);
+  }, [pickupLocation.lat, pickupLocation.lng]);
+
   const handleMapClick = async (coord: Coordinate) => {
     if (activeRide) return;
+    userMovedPickupRef.current = true;
 
     reverseGeoAbortRef.current?.abort();
     const controller = new AbortController();
@@ -135,63 +179,74 @@ export default function RiderBookingPage() {
     refetchInterval: 15_000,
   });
 
-  // Fetch nearby drivers via REST on pickup/vehicleClass change
+  // Fetch nearby online drivers via REST on search center change + periodic fallback poll
   useQuery({
-    queryKey: ['nearby-drivers', pickupLocation.lat, pickupLocation.lng, vehicleClass],
+    queryKey: ['nearby-drivers', searchCenter.lat, searchCenter.lng],
+    enabled: Boolean(isHydrated && token && user),
     queryFn: async () => {
       try {
         const res = await apiClient.getNearbyDrivers({
-          lat: pickupLocation.lat,
-          lng: pickupLocation.lng,
-          radiusKm: 5,
-          vehicleClass,
+          lat: searchCenter.lat,
+          lng: searchCenter.lng,
+          radiusKm: 25,
         });
-        if (res.drivers.length > 0) {
-          seedNearbyDrivers(res.drivers);
-        }
+        seedNearbyDrivers(res.drivers);
         return res;
-      } catch {
+      } catch (err) {
+        console.warn('[RiderWeb] Nearby drivers query failed:', err);
         return null;
       }
     },
+    refetchInterval: 5_000,
   });
 
   // WebSocket lifecycle for /ws/rider
   useEffect(() => {
     if (!isHydrated || !token || !user) return;
-    const client = new RideWebSocketClient('rider', riderId, {
-      onStatusChange: (status) => setWsStatus(status),
-      onMessage: (msg: RiderWsIncomingMessage) => {
-        if (msg.type === 'AREA_TELEMETRY') {
-          upsertNearbyDriver({
-            driverId: msg.driverId,
-            lat: msg.lat,
-            lng: msg.lng,
-            bearing: msg.bearing,
-            speed: msg.speed,
-            status: 'ONLINE',
-            vehicleClass: msg.vehicleClass,
-            lastSeen: msg.timestamp,
-          });
-        } else if (msg.type === 'TRIP_TELEMETRY') {
-          updateAssignedDriverTelemetry({
-            lat: msg.lat,
-            lng: msg.lng,
-            bearing: msg.bearing,
-            speed: msg.speed,
-          });
-        } else if (msg.type === 'RIDE_ACCEPTED') {
-          updateRideStatus(RideStatus.ACCEPTED, msg.driverId);
-        } else if (msg.type === 'RIDE_STATUS_UPDATE') {
-          updateRideStatus(msg.status as RideStatus, msg.driverId);
-        } else if (
-          msg.type === 'SAFETY_CORRIDOR_DEVIATION' ||
-          msg.type === 'SAFETY_UNSCHEDULED_STOP'
-        ) {
-          addSafetyAlert(msg as SafetyAlert);
-        }
+    const client = new RideWebSocketClient(
+      'rider',
+      user.id || riderId,
+      {
+        onStatusChange: (status) => setWsStatus(status),
+        onMessage: (msg: RiderWsIncomingMessage) => {
+          if (msg.type === 'NEARBY_DRIVERS') {
+            seedNearbyDrivers(msg.drivers);
+          } else if (msg.type === 'AREA_TELEMETRY') {
+            if (msg.status === 'OFFLINE' || msg.status === 'BUSY') {
+              removeNearbyDriver(msg.driverId);
+              return;
+            }
+            upsertNearbyDriver({
+              driverId: msg.driverId,
+              lat: msg.lat,
+              lng: msg.lng,
+              bearing: msg.bearing,
+              speed: msg.speed,
+              status: msg.status ?? 'ONLINE',
+              vehicleClass: msg.vehicleClass,
+              lastSeen: msg.timestamp,
+            });
+          } else if (msg.type === 'TRIP_TELEMETRY') {
+            updateAssignedDriverTelemetry({
+              lat: msg.lat,
+              lng: msg.lng,
+              bearing: msg.bearing,
+              speed: msg.speed,
+            });
+          } else if (msg.type === 'RIDE_ACCEPTED') {
+            updateRideStatus(RideStatus.ACCEPTED, msg.driverId);
+          } else if (msg.type === 'RIDE_STATUS_UPDATE') {
+            updateRideStatus(msg.status as RideStatus, msg.driverId);
+          } else if (
+            msg.type === 'SAFETY_CORRIDOR_DEVIATION' ||
+            msg.type === 'SAFETY_UNSCHEDULED_STOP'
+          ) {
+            addSafetyAlert(msg as SafetyAlert);
+          }
+        },
       },
-    });
+      token
+    );
 
     client.connect();
     wsClientRef.current = client;
@@ -200,25 +255,25 @@ export default function RiderBookingPage() {
       client.disconnect();
       wsClientRef.current = null;
     };
-  }, [isHydrated, token, user,
+  }, [
+    isHydrated,
+    token,
+    user,
     riderId,
-
     setWsStatus,
     upsertNearbyDriver,
+    removeNearbyDriver,
+    seedNearbyDrivers,
     updateRideStatus,
     updateAssignedDriverTelemetry,
     addSafetyAlert,
   ]);
 
-  // Subscribe to nearby H3 area whenever pickup or vehicleClass changes
+  // Subscribe to nearby drivers whenever search center or connection state changes
   useEffect(() => {
-    wsClientRef.current?.subscribeNearby(
-      pickupLocation.lat,
-      pickupLocation.lng,
-      5,
-      vehicleClass
-    );
-  }, [pickupLocation.lat, pickupLocation.lng, vehicleClass]);
+    if (!isHydrated || !token || !user) return;
+    wsClientRef.current?.subscribeNearby(searchCenter.lat, searchCenter.lng, 25);
+  }, [isHydrated, token, user, wsStatus, searchCenter.lat, searchCenter.lng]);
 
   const handleRideCreated = (ride: Ride) => {
     wsClientRef.current?.trackTrip(ride.id, ride.driverId || undefined);
@@ -286,6 +341,7 @@ export default function RiderBookingPage() {
             showH3Overlay={false}
             mode="rider"
             onMapClick={!activeRide ? handleMapClick : undefined}
+            onRegionChangeComplete={(center) => setSearchCenter(center)}
             pinMode={pinMode}
             onPinModeChange={setPinMode}
             isReverseGeocoding={isReverseGeocoding}

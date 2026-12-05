@@ -30,6 +30,8 @@ export default function RiderHomeScreen() {
   const [wsStatus, setWsStatus] = useState<WsStatus>('DISCONNECTED');
   const [pickup, setPickup] = useState(CORRIDOR_PRESETS[0]);
   const [dropoff, setDropoff] = useState(CORRIDOR_PRESETS[2]);
+  const [searchCenter, setSearchCenter] = useState<Coordinate>(CORRIDOR_PRESETS[0].location);
+  const [userGpsCoord, setUserGpsCoord] = useState<Coordinate | null>(null);
   const [vehicleClass, setVehicleClass] = useState<VehicleClass>('SEDAN');
   const [drivers, setDrivers] = useState<Record<string, NearbyDriver>>({});
   const [estimate, setEstimate] = useState<PricingEstimate | null>(null);
@@ -47,21 +49,27 @@ export default function RiderHomeScreen() {
     }
   }, [isHydrated, token, user, router]);
 
-  // Request device GPS on mount for pickup
+  // Request device GPS on mount and center pickup/search on user's actual location
   useEffect(() => {
     if (!user) return;
     (async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') return;
+        if (status !== 'granted') {
+          console.warn('[RiderLocation] Foreground location permission not granted');
+          return;
+        }
         const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const gpsCoord = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setUserGpsCoord(gpsCoord);
+        setSearchCenter(gpsCoord);
         setPickup({
           name: 'Current GPS',
-          address: `GPS (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
-          location: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+          address: `GPS (${gpsCoord.lat.toFixed(4)}, ${gpsCoord.lng.toFixed(4)})`,
+          location: gpsCoord,
         });
-      } catch {
-        // Keep Marandahalli default
+      } catch (err) {
+        console.warn('[RiderLocation] GPS lookup failed, keeping default center:', err);
       }
     })();
   }, [user]);
@@ -75,20 +83,36 @@ export default function RiderHomeScreen() {
       token,
       (status) => setWsStatus(status),
       (msg) => {
-        if (msg.type === 'AREA_TELEMETRY') {
-          setDrivers((prev) => ({
-            ...prev,
-            [msg.driverId]: {
-              driverId: msg.driverId,
-              lat: msg.lat,
-              lng: msg.lng,
-              bearing: msg.bearing,
-              speed: msg.speed,
-              status: msg.status || 'ONLINE',
-              vehicleClass: msg.vehicleClass,
-              lastSeen: msg.timestamp,
-            },
-          }));
+        if (msg.type === 'NEARBY_DRIVERS') {
+          const map: Record<string, NearbyDriver> = {};
+          for (const d of msg.drivers) {
+            if (d.status !== 'OFFLINE') {
+              map[d.driverId] = d;
+            }
+          }
+          setDrivers(map);
+        } else if (msg.type === 'AREA_TELEMETRY') {
+          setDrivers((prev) => {
+            if (msg.status === 'OFFLINE' || msg.status === 'BUSY') {
+              if (!(msg.driverId in prev)) return prev;
+              const next = { ...prev };
+              delete next[msg.driverId];
+              return next;
+            }
+            return {
+              ...prev,
+              [msg.driverId]: {
+                driverId: msg.driverId,
+                lat: msg.lat,
+                lng: msg.lng,
+                bearing: msg.bearing,
+                speed: msg.speed,
+                status: msg.status || 'ONLINE',
+                vehicleClass: msg.vehicleClass,
+                lastSeen: msg.timestamp,
+              },
+            };
+          });
         } else if (msg.type === 'TRIP_TELEMETRY') {
           setAssignedDriverCoord({ lat: msg.lat, lng: msg.lng });
         } else if (msg.type === 'RIDE_ACCEPTED') {
@@ -103,6 +127,8 @@ export default function RiderHomeScreen() {
               ? { ...prev, status: msg.status, driverId: msg.driverId ?? prev.driverId }
               : prev
           );
+        } else if (msg.type === 'ERROR') {
+          console.warn('[RiderWS] Error message:', msg.message);
         }
       }
     );
@@ -116,25 +142,51 @@ export default function RiderHomeScreen() {
     };
   }, [isHydrated, token, user]);
 
-  // Subscribe to area and fetch nearby drivers + pricing estimate
+  // Keep searchCenter synced when user picks a new pickup preset or taps map
+  useEffect(() => {
+    setSearchCenter(pickup.location);
+  }, [pickup.location.lat, pickup.location.lng]);
+
+  // Subscribe to nearby drivers via WS and poll REST fallback whenever search center updates
   useEffect(() => {
     if (!user) return;
-    wsRef.current?.subscribeArea(pickup.location.lat, pickup.location.lng, 8, vehicleClass);
 
-    riderApi
-      .getNearbyDrivers({
-        lat: pickup.location.lat,
-        lng: pickup.location.lng,
-        radiusKm: 8,
-        vehicleClass,
-      })
-      .then((res) => {
-        const map: Record<string, NearbyDriver> = {};
-        for (const d of res.drivers) map[d.driverId] = d;
-        setDrivers(map);
-      })
-      .catch(() => {});
+    wsRef.current?.subscribeNearby(searchCenter.lat, searchCenter.lng, 25);
 
+    let cancelled = false;
+    const fetchNearby = () => {
+      riderApi
+        .getNearbyDrivers({
+          lat: searchCenter.lat,
+          lng: searchCenter.lng,
+          radiusKm: 25,
+        })
+        .then((res) => {
+          if (cancelled) return;
+          const map: Record<string, NearbyDriver> = {};
+          for (const d of res.drivers) {
+            if (d.status !== 'OFFLINE') {
+              map[d.driverId] = d;
+            }
+          }
+          setDrivers(map);
+        })
+        .catch((err) => {
+          console.warn('[RiderNearby] Failed to fetch nearby drivers:', err);
+        });
+    };
+
+    fetchNearby();
+    const timer = setInterval(fetchNearby, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user, wsStatus, searchCenter.lat, searchCenter.lng]);
+
+  // Fetch pricing estimate whenever pickup, dropoff, or vehicleClass changes
+  useEffect(() => {
+    if (!user) return;
     riderApi
       .estimatePricing({
         pickupLocation: pickup.location,
@@ -214,6 +266,17 @@ export default function RiderHomeScreen() {
       })),
     ];
 
+    if (userGpsCoord) {
+      list.push({
+        id: 'rider-gps',
+        latitude: userGpsCoord.lat,
+        longitude: userGpsCoord.lng,
+        title: 'Your Location',
+        type: 'user',
+        color: '#38bdf8',
+      });
+    }
+
     if (assignedDriverCoord) {
       list.push({
         id: 'assigned-driver',
@@ -226,7 +289,7 @@ export default function RiderHomeScreen() {
     }
 
     return list;
-  }, [pickup, dropoff, drivers, assignedDriverCoord]);
+  }, [pickup, dropoff, drivers, userGpsCoord, assignedDriverCoord]);
 
   const handleRequestRide = async () => {
     setError(null);
@@ -315,6 +378,9 @@ export default function RiderHomeScreen() {
                 }
               : undefined
           }
+          onRegionChangeComplete={({ latitude, longitude }) => {
+            setSearchCenter({ lat: latitude, lng: longitude });
+          }}
         />
       </View>
 

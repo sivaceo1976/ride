@@ -150,7 +150,8 @@ export function createApp() {
     try {
       const lat = parseFloat(req.query.lat as string);
       const lng = parseFloat(req.query.lng as string);
-      const radiusKm = parseFloat((req.query.radiusKm as string) || '3');
+      const rawRadius = parseFloat((req.query.radiusKm as string) || '15');
+      const radiusKm = Number.isFinite(rawRadius) ? Math.min(100, Math.max(0.1, rawRadius)) : 15;
       const vehicleClass = req.query.vehicleClass as VehicleClass | undefined;
       const includeBusy = req.query.includeBusy === 'true';
 
@@ -177,12 +178,47 @@ export function createApp() {
   // Driver duty status endpoint
   app.post('/api/v1/driver/duty', async (req: Request, res: Response) => {
     try {
-      const { driverId, status } = req.body;
+      const { driverId, status, vehicleClass, lat, lng, bearing, speed } = req.body;
       if (!driverId || (status !== 'ONLINE' && status !== 'OFFLINE')) {
         return res.status(400).json({ error: "driverId and status ('ONLINE' | 'OFFLINE') are required" });
       }
 
-      await geoService.setDriverDutyStatus(driverId, status);
+      const resolvedClass = (vehicleClass as VehicleClass | undefined) || VehicleClass.SEDAN;
+
+      if (
+        status === 'ONLINE' &&
+        typeof lat === 'number' &&
+        typeof lng === 'number' &&
+        Number.isFinite(lat) &&
+        Number.isFinite(lng)
+      ) {
+        const meta = await geoService.updateDriverLocation(
+          driverId,
+          lat,
+          lng,
+          resolvedClass,
+          typeof bearing === 'number' && Number.isFinite(bearing) ? Math.min(360, Math.max(0, bearing)) : 0,
+          typeof speed === 'number' && Number.isFinite(speed) ? Math.max(0, speed) : 0
+        );
+        const h3Cell = latLngToH3Cell(lat, lng, 8);
+        const areaPayload = {
+          type: 'AREA_TELEMETRY' as const,
+          h3Cell,
+          driverId,
+          vehicleClass: meta.vehicleClass,
+          status: 'ONLINE' as const,
+          lat,
+          lng,
+          bearing: meta.bearing,
+          speed: meta.speed,
+          timestamp: meta.lastSeen,
+        };
+        await pubSubService.publishAreaTelemetry(h3Cell, areaPayload);
+        await pubSubService.publishFleetTelemetry(areaPayload);
+      } else {
+        await geoService.setDriverDutyStatus(driverId, status, vehicleClass as VehicleClass | undefined);
+      }
+
       return res.status(200).json({ driverId, status });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || 'Failed to update driver status' });

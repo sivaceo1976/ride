@@ -46,6 +46,7 @@ interface RiderStoreState {
   setRouteInfo: (routeInfo: RouteInfoState | null) => void;
 
   upsertNearbyDriver: (driver: LiveDriverMarker) => void;
+  removeNearbyDriver: (driverId: string) => void;
   seedNearbyDrivers: (drivers: LiveDriverMarker[]) => void;
 
   setActiveRide: (ride: Ride | null) => void;
@@ -61,40 +62,8 @@ interface RiderStoreState {
 }
 
 export const DEFAULT_RIDER_ID = 'a0000000-0000-4000-8000-000000000001';
-const STATIC_INITIAL_LAST_SEEN = Date.parse('2026-11-28T15:55:00.000Z');
 
-const initialNearbyDrivers: Record<string, LiveDriverMarker> = {
-  'b0000000-0000-4000-8000-000000000001': {
-    driverId: 'b0000000-0000-4000-8000-000000000001',
-    lat: 37.7918,
-    lng: -122.3982,
-    bearing: 45,
-    speed: 28,
-    status: 'ONLINE',
-    vehicleClass: VehicleClass.SEDAN,
-    lastSeen: STATIC_INITIAL_LAST_SEEN,
-  },
-  'b0000000-0000-4000-8000-000000000002': {
-    driverId: 'b0000000-0000-4000-8000-000000000002',
-    lat: 37.7852,
-    lng: -122.4041,
-    bearing: 130,
-    speed: 22,
-    status: 'ONLINE',
-    vehicleClass: VehicleClass.SUV,
-    lastSeen: STATIC_INITIAL_LAST_SEEN,
-  },
-  'b0000000-0000-4000-8000-000000000003': {
-    driverId: 'b0000000-0000-4000-8000-000000000003',
-    lat: 37.7895,
-    lng: -122.3910,
-    bearing: 310,
-    speed: 19,
-    status: 'ONLINE',
-    vehicleClass: VehicleClass.BIKE,
-    lastSeen: STATIC_INITIAL_LAST_SEEN,
-  },
-};
+const initialNearbyDrivers: Record<string, LiveDriverMarker> = {};
 
 export const useRiderStore = create<RiderStoreState>((set) => ({
   riderId: DEFAULT_RIDER_ID,
@@ -138,11 +107,21 @@ export const useRiderStore = create<RiderStoreState>((set) => ({
       },
     })),
 
+  removeNearbyDriver: (driverId) =>
+    set((state) => {
+      if (!(driverId in state.nearbyDrivers)) return state;
+      const next = { ...state.nearbyDrivers };
+      delete next[driverId];
+      return { nearbyDrivers: next };
+    }),
+
   seedNearbyDrivers: (drivers) =>
     set(() => {
       const next: Record<string, LiveDriverMarker> = {};
       for (const d of drivers) {
-        next[d.driverId] = d;
+        if (d.status !== 'OFFLINE') {
+          next[d.driverId] = d;
+        }
       }
       return { nearbyDrivers: next };
     }),

@@ -14,6 +14,7 @@ interface AuthenticatedSocket extends WebSocket {
   role?: 'DRIVER' | 'RIDER';
   vehicleClass?: VehicleClass;
   cleanupHandlers?: Array<() => Promise<void> | void>;
+  nearbyCleanupHandlers?: Array<() => Promise<void> | void>;
 }
 
 export class RealtimeGateway {
@@ -138,16 +139,20 @@ export class RealtimeGateway {
           }
 
           if (message.type === 'TELEMETRY') {
-            // Prefer explicit telemetry vehicleClass, otherwise stored metadata, otherwise SEDAN
-            const meta = await this.geoService.getDriverMetadata(message.driverId);
+            const effectiveDriverId =
+              ws.userId && ws.userId !== 'anonymous-user' ? ws.userId : message.driverId;
+
+            // Prefer explicit telemetry vehicleClass, otherwise stored metadata, otherwise authenticated account class, otherwise SEDAN
+            const meta = await this.geoService.getDriverMetadata(effectiveDriverId);
             const vehicleClass =
               (message.vehicleClass as VehicleClass | undefined) ||
               meta?.vehicleClass ||
+              ws.vehicleClass ||
               VehicleClass.SEDAN;
 
             // 1. Ingest into Redis spatial index & hash with 15s TTL
             await this.geoService.updateDriverLocation(
-              message.driverId,
+              effectiveDriverId,
               message.lat,
               message.lng,
               vehicleClass,
@@ -158,7 +163,7 @@ export class RealtimeGateway {
 
             // 2. Buffer for asynchronous PostgreSQL partitioned write-behind
             await this.telemetryBuffer.push({
-              driverId: message.driverId,
+              driverId: effectiveDriverId,
               lat: message.lat,
               lng: message.lng,
               bearing: message.bearing,
@@ -172,7 +177,7 @@ export class RealtimeGateway {
             const areaPayload = {
               type: 'AREA_TELEMETRY' as const,
               h3Cell,
-              driverId: message.driverId,
+              driverId: effectiveDriverId,
               vehicleClass,
               status: (message.rideId ? 'BUSY' : 'ONLINE') as 'ONLINE' | 'BUSY',
               ...(message.rideId ? { rideId: message.rideId } : {}),
@@ -190,7 +195,7 @@ export class RealtimeGateway {
               await this.pubSubService.publishTripTelemetry(message.rideId, {
                 type: 'TRIP_TELEMETRY',
                 rideId: message.rideId,
-                driverId: message.driverId,
+                driverId: effectiveDriverId,
                 lat: message.lat,
                 lng: message.lng,
                 bearing: message.bearing,
@@ -242,7 +247,15 @@ export class RealtimeGateway {
           }
 
           if (message.type === 'SUBSCRIBE_NEARBY') {
-            const includeBusy = !message.vehicleClass && message.radiusKm >= 15;
+            // Replace any previous nearby subscription on this socket so panning/filtering doesn't stack listeners
+            if (ws.nearbyCleanupHandlers && ws.nearbyCleanupHandlers.length > 0) {
+              for (const cleanup of ws.nearbyCleanupHandlers) {
+                await cleanup();
+              }
+              ws.nearbyCleanupHandlers = [];
+            }
+
+            const includeBusy = message.includeBusy ?? (!message.vehicleClass && message.radiusKm >= 50);
             // Immediately return current snapshot of nearby drivers
             const nearby = await this.geoService.getNearbyDrivers(
               message.lat,
@@ -276,7 +289,7 @@ export class RealtimeGateway {
               }
             });
 
-            ws.cleanupHandlers?.push(unsubFleet, unsubSurge);
+            ws.nearbyCleanupHandlers = [unsubFleet, unsubSurge];
           }
 
           if (message.type === 'TRACK_TRIP') {
@@ -292,7 +305,12 @@ export class RealtimeGateway {
           }
 
           if (message.type === 'UNTRACK_TRIP' || message.type === 'UNSUBSCRIBE_NEARBY') {
-            if (ws.cleanupHandlers) {
+            if (message.type === 'UNSUBSCRIBE_NEARBY' && ws.nearbyCleanupHandlers) {
+              for (const cleanup of ws.nearbyCleanupHandlers) {
+                await cleanup();
+              }
+              ws.nearbyCleanupHandlers = [];
+            } else if (ws.cleanupHandlers) {
               for (const cleanup of ws.cleanupHandlers) {
                 await cleanup();
               }
@@ -306,6 +324,12 @@ export class RealtimeGateway {
       });
 
       ws.on('close', async () => {
+        if (ws.nearbyCleanupHandlers) {
+          for (const cleanup of ws.nearbyCleanupHandlers) {
+            await cleanup();
+          }
+          ws.nearbyCleanupHandlers = [];
+        }
         if (ws.cleanupHandlers) {
           for (const cleanup of ws.cleanupHandlers) {
             await cleanup();

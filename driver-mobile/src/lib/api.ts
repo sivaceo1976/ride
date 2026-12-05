@@ -64,6 +64,21 @@ export const driverApi = {
     });
   },
 
+  async setDutyStatus(payload: {
+    driverId: string;
+    status: 'ONLINE' | 'OFFLINE';
+    vehicleClass?: VehicleClass;
+    lat?: number;
+    lng?: number;
+    bearing?: number;
+    speed?: number;
+  }): Promise<{ driverId: string; status: 'ONLINE' | 'OFFLINE' }> {
+    return requestJson<{ driverId: string; status: 'ONLINE' | 'OFFLINE' }>('/api/v1/driver/duty', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async acceptRide(rideId: string, driverId: string): Promise<ActiveRide> {
     return requestJson<ActiveRide>(`/api/v1/rides/${rideId}/accept`, {
       method: 'POST',

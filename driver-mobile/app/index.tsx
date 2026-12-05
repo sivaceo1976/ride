@@ -61,6 +61,8 @@ export default function DriverConsoleScreen() {
           setRemainingSec(Math.max(1, Math.ceil((msg.expiresAt - Date.now()) / 1000)));
         } else if (msg.type === 'DUTY_STATUS_ACK') {
           setIsOnline(msg.status === 'ONLINE');
+        } else if (msg.type === 'ERROR') {
+          setError(msg.message);
         }
       }
     );
@@ -74,6 +76,24 @@ export default function DriverConsoleScreen() {
     };
   }, [isHydrated, token, user]);
 
+  // Acquire initial GPS position on mount so driver location reflects device position immediately
+  useEffect(() => {
+    if (!user) return;
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') {
+          console.warn('[DriverLocation] Foreground location permission not granted');
+          return;
+        }
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        setDriverCoord({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      } catch (err) {
+        console.warn('[DriverLocation] Initial GPS lookup failed:', err);
+      }
+    })();
+  }, [user]);
+
   // Watch device GPS when ONLINE or on active trip
   useEffect(() => {
     if (!user || (!isOnline && !activeRide)) return;
@@ -82,15 +102,18 @@ export default function DriverConsoleScreen() {
     (async () => {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') return;
+        if (status !== 'granted') {
+          setError('Location permission is required to share live driver GPS');
+          return;
+        }
         sub = await Location.watchPositionAsync(
-          { accuracy: Location.Accuracy.Balanced, timeInterval: 3000, distanceInterval: 10 },
+          { accuracy: Location.Accuracy.Balanced, timeInterval: 3000, distanceInterval: 5 },
           (pos) => {
             setDriverCoord({ lat: pos.coords.latitude, lng: pos.coords.longitude });
           }
         );
-      } catch {
-        // Fallback to manual corridor hub selection
+      } catch (err) {
+        console.warn('[DriverLocation] GPS watch failed, using current coordinate:', err);
       }
     })();
 
@@ -99,14 +122,19 @@ export default function DriverConsoleScreen() {
     };
   }, [user, isOnline, activeRide]);
 
-  // Emit periodic telemetry
+  // Re-sync duty status & emit periodic telemetry whenever connected and ONLINE/active
   useEffect(() => {
     if (!user || (!isOnline && !activeRide)) return;
+
+    const vehicleClass = (user.vehicleClass as VehicleClass) || 'SEDAN';
+    if (wsStatus === 'CONNECTED' && isOnline && !activeRide) {
+      wsRef.current?.sendDutyStatus(user.id, 'ONLINE', vehicleClass);
+    }
 
     const sendLoc = () => {
       wsRef.current?.sendTelemetry({
         driverId: user.id,
-        vehicleClass: (user.vehicleClass as VehicleClass) || 'SEDAN',
+        vehicleClass,
         lat: driverCoord.lat,
         lng: driverCoord.lng,
         speed: activeRide ? 40 : 0,
@@ -117,7 +145,7 @@ export default function DriverConsoleScreen() {
     sendLoc();
     const timer = setInterval(sendLoc, 2500);
     return () => clearInterval(timer);
-  }, [user, isOnline, activeRide, driverCoord.lat, driverCoord.lng]);
+  }, [user, isOnline, activeRide, wsStatus, driverCoord.lat, driverCoord.lng]);
 
   // Countdown for pending offer
   useEffect(() => {
@@ -211,15 +239,51 @@ export default function DriverConsoleScreen() {
     return list;
   }, [driverCoord.lat, driverCoord.lng, isOnline, activeRide]);
 
-  const toggleDuty = () => {
+  const toggleDuty = async () => {
     if (!user) return;
+    setError(null);
     const next = isOnline ? 'OFFLINE' : 'ONLINE';
+    const vehicleClass = (user.vehicleClass as VehicleClass) || 'SEDAN';
+    let coord = driverCoordRef.current;
+
+    if (next === 'ONLINE') {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+          const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          coord = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          setDriverCoord(coord);
+        }
+      } catch (err) {
+        console.warn('[DriverDuty] GPS lookup on GO ONLINE failed, using current coord:', err);
+      }
+    }
+
     setIsOnline(next === 'ONLINE');
-    wsRef.current?.sendDutyStatus(
-      user.id,
-      next,
-      (user.vehicleClass as VehicleClass) || 'SEDAN'
-    );
+
+    try {
+      await driverApi.setDutyStatus({
+        driverId: user.id,
+        status: next,
+        vehicleClass,
+        ...(next === 'ONLINE' ? { lat: coord.lat, lng: coord.lng, speed: 0, bearing: 0 } : {}),
+      });
+    } catch (err) {
+      console.error('[DriverDuty] REST duty status update failed:', err);
+      setError(err instanceof ApiError ? err.message : 'Failed to update duty status');
+    }
+
+    wsRef.current?.sendDutyStatus(user.id, next, vehicleClass);
+    if (next === 'ONLINE') {
+      wsRef.current?.sendTelemetry({
+        driverId: user.id,
+        vehicleClass,
+        lat: coord.lat,
+        lng: coord.lng,
+        speed: 0,
+        bearing: 0,
+      });
+    }
   };
 
   const handleAccept = async () => {

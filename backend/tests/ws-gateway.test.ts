@@ -189,4 +189,54 @@ describe('Phase 2 - WebSocket Gateway Lifecycle & Ingestion', () => {
     riderWs.close();
     driverWs.close();
   });
+
+  it('should replace previous SUBSCRIBE_NEARBY listener on re-subscribe without duplicate AREA_TELEMETRY', async () => {
+    const riderWs = await createClient('/ws/rider?riderId=r0000000-0000-4000-8000-000000000009');
+
+    riderWs.send(JSON.stringify({
+      type: 'SUBSCRIBE_NEARBY',
+      lat: 12.9716,
+      lng: 77.5946,
+      radiusKm: 25,
+    }));
+    const snap1 = await waitForMessage(riderWs);
+    expect(snap1.type).toBe('NEARBY_DRIVERS');
+
+    // Re-subscribe (e.g. after map pan)
+    riderWs.send(JSON.stringify({
+      type: 'SUBSCRIBE_NEARBY',
+      lat: 12.972,
+      lng: 77.595,
+      radiusKm: 25,
+    }));
+    const snap2 = await waitForMessage(riderWs);
+    expect(snap2.type).toBe('NEARBY_DRIVERS');
+
+    const receivedArea: any[] = [];
+    riderWs.on('message', (data) => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === 'AREA_TELEMETRY') {
+        receivedArea.push(msg);
+      }
+    });
+
+    const driverId = 'd0000000-0000-4000-8000-000000000099';
+    const driverWs = await createClient(`/ws/driver?driverId=${driverId}`);
+    driverWs.send(JSON.stringify({
+      type: 'TELEMETRY',
+      driverId,
+      lat: 12.972,
+      lng: 77.595,
+      bearing: 0,
+      speed: 10,
+      timestamp: Date.now(),
+    }));
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(receivedArea.length).toBe(1);
+    expect(receivedArea[0].driverId).toBe(driverId);
+
+    riderWs.close();
+    driverWs.close();
+  });
 });

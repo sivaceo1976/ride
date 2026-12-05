@@ -27,6 +27,7 @@ interface FleetMapProps {
   highlightedDriverId?: string | null;
   mode?: 'rider' | 'admin';
   onMapClick?: (coord: Coordinate) => void;
+  onRegionChangeComplete?: (center: Coordinate) => void;
   pinMode?: 'pickup' | 'dropoff';
   onPinModeChange?: (mode: 'pickup' | 'dropoff') => void;
   isReverseGeocoding?: boolean;
@@ -245,6 +246,7 @@ function OpenStreetMapTileMap({
   highlightedDriverId,
   mode,
   onMapClick,
+  onRegionChangeComplete,
   pinMode = 'pickup',
   onPinModeChange,
   isReverseGeocoding = false,
@@ -261,7 +263,9 @@ function OpenStreetMapTileMap({
   const assignedMarkerRef = useRef<LeafletNS.Marker | null>(null);
 
   const onMapClickRef = useRef(onMapClick);
+  const onRegionChangeCompleteRef = useRef(onRegionChangeComplete);
   const onSelectDriverRef = useRef(onSelectDriver);
+  const isProgrammaticMoveRef = useRef(false);
   const resolvedZoom = defaultZoom ?? (mode === 'admin' ? 11 : 13);
   const initialCenterRef = useRef(center);
   const resolvedZoomRef = useRef(resolvedZoom);
@@ -275,6 +279,10 @@ function OpenStreetMapTileMap({
   useEffect(() => {
     onMapClickRef.current = onMapClick;
   }, [onMapClick]);
+
+  useEffect(() => {
+    onRegionChangeCompleteRef.current = onRegionChangeComplete;
+  }, [onRegionChangeComplete]);
 
   useEffect(() => {
     onSelectDriverRef.current = onSelectDriver;
@@ -317,6 +325,18 @@ function OpenStreetMapTileMap({
         onMapClickRef.current?.({
           lat: e.latlng.lat,
           lng: e.latlng.lng,
+        });
+      });
+
+      map.on('moveend', () => {
+        if (isProgrammaticMoveRef.current) {
+          isProgrammaticMoveRef.current = false;
+          return;
+        }
+        const c = map.getCenter();
+        onRegionChangeCompleteRef.current?.({
+          lat: c.lat,
+          lng: c.lng,
         });
       });
 
@@ -375,6 +395,7 @@ function OpenStreetMapTileMap({
         Math.abs(pickupLocation.lng - dropoffLocation.lng) < 1e-5;
 
       if (samePoint) {
+        isProgrammaticMoveRef.current = true;
         map.setView([pickupLocation.lat, pickupLocation.lng], 15, { animate: true });
         return;
       }
@@ -388,21 +409,25 @@ function OpenStreetMapTileMap({
 
       const bounds = L.latLngBounds(points);
       if (bounds.isValid()) {
+        isProgrammaticMoveRef.current = true;
         map.fitBounds(bounds, { padding: [64, 64], maxZoom: 16, animate: true });
       }
       return;
     }
 
     if (pickupLocation) {
+      isProgrammaticMoveRef.current = true;
       map.setView([pickupLocation.lat, pickupLocation.lng], 14, { animate: true });
       return;
     }
 
     if (dropoffLocation) {
+      isProgrammaticMoveRef.current = true;
       map.setView([dropoffLocation.lat, dropoffLocation.lng], 14, { animate: true });
       return;
     }
 
+    isProgrammaticMoveRef.current = true;
     map.setView([center.lat, center.lng], resolvedZoomRef.current, { animate: true });
   }, [pickupLocation, dropoffLocation, snappedRouteCoordinates, center.lat, center.lng]);
 

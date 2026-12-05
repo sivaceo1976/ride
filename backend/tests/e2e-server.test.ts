@@ -240,4 +240,30 @@ describe('End-to-End Integrated Ride-Hailing Server', () => {
     expect(ticket.refundIssued).toBeGreaterThan(0);
     expect(ticket.resolutionNotes).toContain('credited to your wallet');
   });
+
+  it('7. should register online driver with coordinates via POST /api/v1/driver/duty and expose via GET /api/v1/drivers/nearby', async () => {
+    const restDriverId = 'd0000000-0000-4000-8000-000000000077';
+    const dutyRes = await fetch(`${baseUrl}/api/v1/driver/duty`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        driverId: restDriverId,
+        status: 'ONLINE',
+        vehicleClass: 'BIKE',
+        lat: 12.9716,
+        lng: 77.5946,
+      }),
+    });
+    expect(dutyRes.status).toBe(200);
+
+    const nearbyRes = await fetch(
+      `${baseUrl}/api/v1/drivers/nearby?lat=12.9716&lng=77.5946&radiusKm=25`
+    );
+    expect(nearbyRes.status).toBe(200);
+    const nearbyData: any = await nearbyRes.json();
+    const matched = nearbyData.drivers.find((d: any) => d.driverId === restDriverId);
+    expect(matched).toBeDefined();
+    expect(matched.vehicleClass).toBe('BIKE');
+    expect(matched.status).toBe('ONLINE');
+  });
 });
